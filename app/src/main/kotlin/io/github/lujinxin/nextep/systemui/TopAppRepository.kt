@@ -19,6 +19,7 @@ class TopAppRepository(context: Context) {
 
     data class Snapshot(
         val visibleApps: List<AppEntry>,
+        val searchableApps: List<AppEntry>,
         val obstacleIcons: Map<String, Bitmap>,
     )
 
@@ -31,35 +32,20 @@ class TopAppRepository(context: Context) {
         val usage = catalogue.map { it.userId }.distinct().associateWith { userId ->
             apps.contextForUser(userId)?.let(::recentUsage).orEmpty()
         }
-        val visibleApps = catalogue.asSequence()
-            .map { app ->
-                AppEntry(
-                    key = app.key,
-                    label = app.label,
-                    icon = app.icon,
-                    launchIntent = app.launchIntent(),
-                    lastTimeUsed = usage[app.userId]?.get(app.component.packageName) ?: 0L,
-                )
-            }
-            .toList()
-            .let { entries ->
-                if (!manualOrder) {
-                    entries.sortedWith(
-                        compareByDescending<AppEntry> { it.lastTimeUsed }
-                            .thenBy { it.label.toString().lowercase() },
-                    )
-                } else {
-                    val order = preferredComponents.withIndex()
-                        .associate { (index, value) -> value to index }
-                    entries.filter { entry ->
-                        entry.key in order
-                    }.sortedBy { entry ->
-                        order[entry.key] ?: Int.MAX_VALUE
-                    }
-                }
-            }
-            .take(MAX_VISIBLE_APPS)
-        return Snapshot(visibleApps, obstacleIcons(catalogue))
+        val searchableApps = catalogue.map { app ->
+            AppEntry(
+                key = app.key,
+                label = app.label,
+                icon = app.icon,
+                launchIntent = app.launchIntent(),
+                lastTimeUsed = usage[app.userId]?.get(app.component.packageName) ?: 0L,
+            )
+        }.sortedWith(compareByDescending<AppEntry> { it.lastTimeUsed }.thenBy { it.label.toString().lowercase() })
+        val visibleApps = if (manualOrder) {
+            val order = preferredComponents.withIndex().associate { it.value to it.index }
+            searchableApps.filter { it.key in order }.sortedBy { order.getValue(it.key) }
+        } else searchableApps
+        return Snapshot(visibleApps.take(MAX_VISIBLE_APPS), searchableApps, obstacleIcons(catalogue))
     }
 
     private fun obstacleIcons(catalogue: List<LauncherAppRepository.AppEntry>): Map<String, Bitmap> {

@@ -84,6 +84,9 @@ internal object ControlAreaVideoController {
         val durationMs: Long,
         val mediaId: String?,
     ) {
+        fun matches(source: Source): Boolean =
+            packageName == source.packageName && (source.ownerUid == null || ownerUid == source.ownerUid)
+
         val playing: Boolean get() = state.state in setOf(PlaybackState.STATE_PLAYING,
             PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING,
             PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING)
@@ -126,7 +129,7 @@ internal object ControlAreaVideoController {
     private var lastState: ControlAreaVideoState? = null
     private var lastDiagnosticState: String? = null
     private var failureReported = false
-    private val mediaRefresh = Runnable { refreshMediaPackages() }
+    private val mediaRefresh = Runnable(::pollMediaPackages)
 
     private val releaseToken = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -199,8 +202,7 @@ internal object ControlAreaVideoController {
         val docked = embedded?.source
         for (source in listOfNotNull(docked, floatingPip)) {
             if (!source.pip || !isPip(source.container)) continue
-            val activity = if (source.surfaceOwner !== source.container) source.surfaceOwner else
-                ControlVideoReflect.call(source.container, "getTopNonFinishingActivity")
+            val activity = pipActivity(source)
             val leaf = activity?.let { ControlVideoReflect.call(it, "getTask") }
             if (ControlVideoReflect.field(source.container, "mTaskId") != taskId &&
                 leaf?.let { ControlVideoReflect.field(it, "mTaskId") } != taskId) continue
@@ -208,6 +210,10 @@ internal object ControlAreaVideoController {
         }
         return false
     }
+
+    private fun pipActivity(source: Source): Any? =
+        if (source.surfaceOwner !== source.container) source.surfaceOwner
+        else ControlVideoReflect.call(source.container, "getTopNonFinishingActivity")
 
     private fun expandPip(source: Source, activity: Any?, docked: Boolean): Boolean {
         if (docked || embedded == null) captureRequested = false
@@ -359,7 +365,8 @@ internal object ControlAreaVideoController {
                 mediaSessionToken = playback?.controller?.sessionToken,
                 mediaId = playback?.mediaId,
                 nativeCloseBounds = selected?.let(::nativeControlsFor)?.replacedClose,
-                nativeFullscreenBounds = selected?.let(::nativeControlsFor)?.replacedFullscreen,
+                canReturnToApp = selected != null &&
+                    (selected.pip || nativeControlsFor(selected)?.fullscreen != null),
                 floatingPipBounds = nativePip?.bounds?.let(::Rect),
                 floatingPipLayer = nativePip?.let { nativeLayers.pinnedMotionLayer(it.container) },
                 sourceIsPip = selected?.pip == true,
@@ -420,8 +427,8 @@ internal object ControlAreaVideoController {
                 if (intent.action == ControlAreaVideoContract.ACTION_COMMAND && command in setOf(
                         ControlAreaVideoContract.COMMAND_PLAY, ControlAreaVideoContract.COMMAND_PAUSE,
                         ControlAreaVideoContract.COMMAND_TOGGLE_PLAYBACK,
-                    ControlAreaVideoContract.COMMAND_CLOSE, ControlAreaVideoContract.COMMAND_SEEK,
-                    ControlAreaVideoContract.COMMAND_FULLSCREEN)) {
+                        ControlAreaVideoContract.COMMAND_CLOSE, ControlAreaVideoContract.COMMAND_SEEK,
+                        ControlAreaVideoContract.COMMAND_FULLSCREEN)) {
                     handlePlaybackCommand(session, intent.getLongExtra(ControlAreaVideoContract.EXTRA_SOURCE_ID, 0L),
                         command, intent.getLongExtra(ControlAreaVideoContract.EXTRA_POSITION_MS, -1L),
                         intent.getParcelableExtra(ControlAreaVideoContract.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java),
@@ -479,7 +486,7 @@ internal object ControlAreaVideoController {
         if (command == ControlAreaVideoContract.COMMAND_CLOSE) {
             closeNativeSource(session, source)
         } else if (command == ControlAreaVideoContract.COMMAND_FULLSCREEN) {
-            openNativeFullscreen(session, source)
+            returnToPlayer(session, source)
         } else if (command == ControlAreaVideoContract.COMMAND_SEEK) {
             if (playback == null || !seekPlayback(session, source, playback, expectedMediaSession,
                     expectedDurationMs, expectedMediaId, positionMs)) return
@@ -516,7 +523,15 @@ internal object ControlAreaVideoController {
         handler.postDelayed(mediaRefresh, 150L)
     }
 
-    private fun openNativeFullscreen(session: IBinder, source: Source) {
+    private fun returnToPlayer(session: IBinder, source: Source) {
+        if (source.pip) {
+            withWindowLock {
+                if (isCurrentSource(session, source) && isPip(source.container)) {
+                    expandPip(source, pipActivity(source), docked = true)
+                }
+            }
+            return
+        }
         if (source.task || nativeControlsFor(source)?.fullscreen == null) return
         val client = ControlVideoReflect.field(source.container, "mClient") ?: return
         // Keep the dock attached while the owner opens its player and removes the
@@ -699,9 +714,7 @@ internal object ControlAreaVideoController {
     }
 
     private fun playbackFor(source: Source): Playback? {
-        val matching = mediaPlayback.filter {
-            it.packageName == source.packageName && (source.ownerUid == null || it.ownerUid == source.ownerUid)
-        }.distinctBy { it.controller.sessionToken }
+        val matching = mediaPlayback.filter { it.matches(source) }.distinctBy { it.controller.sessionToken }
         // Multiple indistinguishable sessions from one app are not a reliable target.
         if (matching.size == 1) return matching.first()
         val playing = matching.filter { it.playing }
@@ -1019,28 +1032,52 @@ internal object ControlAreaVideoController {
         return false
     }
 
+    private fun pollMediaPackages() {
+        try {
+            refreshMediaPackages()
+        } finally {
+            withWindowLock { if (host?.active == true) handler.postDelayed(mediaRefresh, 1_000L) }
+        }
+    }
+
     private fun refreshMediaPackages() {
         val currentContext = context ?: return
-        if (withWindowLock { host?.active == true } != true) return
+        val (session, source) = withWindowLock {
+            host?.takeIf { it.active }?.let { it.session to embedded?.source }
+        } ?: return
         // Query app sessions outside the WM global lock; traversal reads only snapshots.
-        mediaPlayback = runCatching {
+        val activePlayback = runCatching {
             currentContext.getSystemService(MediaSessionManager::class.java)?.getActiveSessions(null)
-                .orEmpty().mapNotNull { controller ->
-                    val state = runCatching { controller.playbackState }.getOrNull() ?: return@mapNotNull null
-                    val metadata = runCatching { controller.metadata }.getOrNull()
-                    val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
-                    Playback(controller, controller.packageName,
-                        runCatching { ControlVideoReflect.call(controller.sessionToken, "getUid") as? Int }.getOrNull(),
-                        state, duration, metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.takeIf { it.isNotBlank() })
-                }
-        }.getOrDefault(emptyList())
-        mediaPackages = mediaPlayback.filter { it.playing || it.state.state == PlaybackState.STATE_PAUSED }
+                ?.mapNotNull(::readPlayback)
+        }.getOrNull()
+        val ownerUid = source?.ownerUid
+        // Use observed sessions only for the already docked window, and only after a
+        // successful active-session query has returned no match for that window.
+        val fallbackPlayback = if (source != null && ownerUid != null && activePlayback != null &&
+            activePlayback.none { it.matches(source) }) {
+            ControlAreaVideoMediaSessions.tokensFor(source.packageName, ownerUid).mapNotNull { token ->
+                runCatching { readPlayback(MediaController(currentContext, token)) }.getOrNull()
+            }.filter { it.matches(source) && (it.playing || it.state.state == PlaybackState.STATE_PAUSED) }
+        } else emptyList()
+        val packages = activePlayback.orEmpty().filter { it.playing || it.state.state == PlaybackState.STATE_PAUSED }
             .map { it.packageName }.toSet()
+        withWindowLock {
+            if (host?.session != session || host?.active != true) return@withWindowLock
+            mediaPlayback = activePlayback.orEmpty() + fallbackPlayback
+            mediaPackages = packages
+            requestTraversal()
+        }
         probeNativePlayback()
-        withWindowLock { if (host?.active == true) requestTraversal() }
-        handler.removeCallbacks(mediaRefresh)
-        handler.postDelayed(mediaRefresh, 1_000L)
     }
+
+    private fun readPlayback(controller: MediaController): Playback? = runCatching {
+        val state = controller.playbackState ?: return@runCatching null
+        val metadata = runCatching { controller.metadata }.getOrNull()
+        val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
+        val ownerUid = ControlVideoReflect.call(controller.sessionToken, "getUid") as? Int
+        val mediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.takeIf { it.isNotBlank() }
+        Playback(controller, controller.packageName, ownerUid, state, duration, mediaId)
+    }.getOrNull()
 
     private fun externalPackage(packageName: String): Boolean = packageName.isNotBlank() &&
         packageName !in setOf("android", "com.android.systemui", "io.github.lujinxin.nextep")
@@ -1137,7 +1174,7 @@ internal object ControlAreaVideoController {
 }
 
 /** Cached private API lookup, confined to this optional Beta feature. */
-private object ControlVideoReflect {
+internal object ControlVideoReflect {
     private val fields = ConcurrentHashMap<String, Field>()
     private val methods = ConcurrentHashMap<String, Method>()
     private val missingFields = ConcurrentHashMap.newKeySet<String>()

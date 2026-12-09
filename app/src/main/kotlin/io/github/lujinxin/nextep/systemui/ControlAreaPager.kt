@@ -118,6 +118,8 @@ internal class ControlAreaPager(
 
     fun refreshHost() = video.refreshHost()
 
+    fun setAutomaticVideoCaptureEnabled(enabled: Boolean) = video.setAutomaticCaptureEnabled(enabled)
+
     fun openDockedPip(taskId: Int) = video.openDockedPip(taskId)
 
     fun onTasksChanged() = tasks.onTasksChanged()

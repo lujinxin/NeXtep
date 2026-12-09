@@ -124,7 +124,7 @@ internal object ControlAreaVideoContract {
             mediaSessionToken = intent.getParcelableExtra(EXTRA_MEDIA_SESSION, MediaSession.Token::class.java),
             mediaId = intent.getStringExtra(EXTRA_MEDIA_ID),
             nativeCloseBounds = ControlAreaVideoButtonBounds.decode(intent.getIntArrayExtra("native_close_bounds")),
-            nativeFullscreenBounds = ControlAreaVideoButtonBounds.decode(intent.getIntArrayExtra("native_fullscreen_bounds")),
+            canReturnToApp = intent.getBooleanExtra("can_return_to_app", false),
             floatingPipBounds = intent.getParcelableExtra("floating_pip_bounds", Rect::class.java),
             floatingPipLayer = if (pipSurface != null && pipAnchor != null && pipLayer > 0) {
                 FloatingPipLayer(pipSurface, pipAnchor, pipLayer)
@@ -161,7 +161,7 @@ internal object ControlAreaVideoContract {
             .putExtra(EXTRA_MEDIA_SESSION, state.mediaSessionToken)
             .putExtra(EXTRA_MEDIA_ID, state.mediaId)
             .putExtra("native_close_bounds", state.nativeCloseBounds?.encode())
-            .putExtra("native_fullscreen_bounds", state.nativeFullscreenBounds?.encode())
+            .putExtra("can_return_to_app", state.canReturnToApp)
             .putExtra("floating_pip_bounds", state.floatingPipBounds)
             .putExtra("source_is_pip", state.sourceIsPip)
             .putExtras(Bundle().apply {
@@ -249,7 +249,7 @@ internal data class ControlAreaVideoState(
     val mediaSessionToken: MediaSession.Token? = null,
     val mediaId: String? = null,
     val nativeCloseBounds: ControlAreaVideoButtonBounds? = null,
-    val nativeFullscreenBounds: ControlAreaVideoButtonBounds? = null,
+    val canReturnToApp: Boolean = false,
     val floatingPipBounds: Rect? = null,
     val floatingPipLayer: FloatingPipLayer? = null,
     val sourceIsPip: Boolean = false,

@@ -23,7 +23,6 @@ internal object NativeVideoWindowControls {
         val closeChrome: CornerControl? = null,
         val fullscreenChrome: CornerControl? = null,
         val replacedClose: ControlAreaVideoButtonBounds? = null,
-        val replacedFullscreen: ControlAreaVideoButtonBounds? = null,
     )
     data class CornerControl(val glyph: String, val visibility: Int, val bounds: ControlAreaVideoButtonBounds,
         val alpha: Float = 1f)
@@ -44,24 +43,21 @@ internal object NativeVideoWindowControls {
                 val saved = hidden.remove(target) ?: return@forEach
                 runCatching { setAlpha(target, saved.alpha, saved.execute) }
             }
-            fun replace(control: CornerControl?): ControlAreaVideoButtonBounds? {
-                if (control == null || closed || !isCurrent()) return null
-                hidden.putIfAbsent(control.glyph, Hidden(control.alpha, execute))
-                return runCatching {
+            val fullscreen = controls.fullscreenChrome
+            if (fullscreen != null && !closed && isCurrent()) {
+                hidden.putIfAbsent(fullscreen.glyph, Hidden(fullscreen.alpha, execute))
+                runCatching {
                     // Keep visibility, layout and listener semantics native; only
                     // conceal the scaled glyph beneath our vector replacement.
-                    if (control.alpha != 0f) setAlpha(control.glyph, 0f, execute)
+                    if (fullscreen.alpha != 0f) setAlpha(fullscreen.glyph, 0f, execute)
                     check(!closed && isCurrent())
-                    control.bounds
-                }.getOrElse {
-                    // A timed-out reply may still have changed the view. Restore it
-                    // before declining to publish a replacement button.
-                    runCatching { setAlpha(control.glyph, hidden.getValue(control.glyph).alpha, execute) }
-                    null
+                }.onFailure {
+                    // A timed-out reply may still have changed the view.
+                    val saved = hidden.getValue(fullscreen.glyph)
+                    runCatching { setAlpha(fullscreen.glyph, saved.alpha, saved.execute) }
                 }
             }
-            return controls.copy(replacedClose = controls.closeChrome?.bounds,
-                replacedFullscreen = replace(controls.fullscreenChrome))
+            return controls.copy(replacedClose = controls.closeChrome?.bounds)
         }
 
         fun close() {
@@ -188,8 +184,8 @@ internal object NativeVideoWindowControls {
             Regex("(?i)(?:.*_)?(?:play|pause|play_pause|playback_toggle)(?:_.*)?|(?:playPause|pausePlay)(?:Button|View)?")) }
         val profiled = dragonPlayerControls(root)
         val fullscreen = nodes.filter { it.actionable && it.id.matches(
-            Regex("(?i)(?:.*_)?(?:fullscreen|full_screen|expand|maximize)(?:_.*)?|(?:fullScreen|fullscreen|expand)(?:Button|View)")) &&
-            cornerControl(it, root, right = true) != null }
+            Regex("(?i)outside_resume_detail|(?:.*_)?(?:fullscreen|full_screen|expand|maximize)(?:_.*)?|(?:fullScreen|fullscreen|expand)(?:Button|View)")) &&
+            cornerBounds(it, root, right = true) != null }
         val closeTarget = if (close.isEmpty()) profiled.close else close.singleOrNull()?.target
         val fullscreenTarget = if (fullscreen.isEmpty()) profiled.fullscreen else fullscreen.singleOrNull()?.target
         val seekControls = nodes.filter { node ->
@@ -241,6 +237,20 @@ internal object NativeVideoWindowControls {
     }
 
     private fun cornerControl(node: Node, root: Node, right: Boolean): CornerControl? {
+        val bounds = cornerBounds(node, root, right) ?: return null
+        val glyph = if (node.type.endsWith("ImageView")) node else
+            node.children.filter { it.type.endsWith("ImageView") }.singleOrNull() ?: return null
+        val visibility = when (glyph.properties["getVisibility"]) {
+            "VISIBLE", "0", "0x0" -> 0
+            "INVISIBLE", "4", "0x4" -> 4
+            "GONE", "8", "0x8" -> 8
+            else -> return null
+        }
+        return CornerControl(glyph.target, visibility, bounds,
+            glyph.properties["getAlpha"]?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..1f } ?: 1f)
+    }
+
+    private fun cornerBounds(node: Node, root: Node, right: Boolean): ControlAreaVideoButtonBounds? {
         if (root.width <= 0 || root.height <= 0 || node.width <= 0 || node.height <= 0) return null
         val path = generateSequence(node) { it.parent }.takeWhile { it !== root }.toList()
         if (path.any { it.left < 0 || it.top < 0 }) return null
@@ -251,17 +261,7 @@ internal object NativeVideoWindowControls {
             top + node.height / 2f > root.height * 0.3f) return null
         val centre = left + node.width / 2f
         if (if (right) centre < root.width * 0.7f else centre > root.width * 0.3f) return null
-        val glyph = if (node.type.endsWith("ImageView")) node else
-            node.children.filter { it.type.endsWith("ImageView") }.singleOrNull() ?: return null
-        val visibility = when (glyph.properties["getVisibility"]) {
-            "VISIBLE", "0", "0x0" -> 0
-            "INVISIBLE", "4", "0x4" -> 4
-            "GONE", "8", "0x8" -> 8
-            else -> return null
-        }
-        return CornerControl(glyph.target, visibility,
-            ControlAreaVideoButtonBounds(left, top, node.width, node.height, root.width, root.height),
-            glyph.properties["getAlpha"]?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..1f } ?: 1f)
+        return ControlAreaVideoButtonBounds(left, top, node.width, node.height, root.width, root.height)
     }
 
     private class Node(val target: String, val indent: Int, val properties: Map<String, String>) {

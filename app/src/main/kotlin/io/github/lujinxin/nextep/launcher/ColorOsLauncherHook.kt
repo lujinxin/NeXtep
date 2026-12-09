@@ -126,16 +126,33 @@ object ColorOsLauncherHook {
                 })
             }
         }
+        if (packageName != ASSISTANT_SCREEN_PACKAGE) {
+            HookGuard.run("launcher_home_touch") {
+                val decor = Class.forName("com.android.internal.policy.DecorView")
+                val dispatchTouchEvent = decor.getDeclaredMethod(
+                    "dispatchTouchEvent",
+                    MotionEvent::class.java,
+                )
+                dispatchTouchEvent.isAccessible = true
+                module.hook(dispatchTouchEvent).intercept(LauncherTouchHooker())
+            }
+            HookGuard.run("launcher_home_proxy_touch") {
+                val dragLayer = classLoader.loadClass("com.android.launcher3.views.BaseDragLayer")
+                val proxyTouchEvent = dragLayer.getDeclaredMethod(
+                    "proxyTouchEvent",
+                    MotionEvent::class.java,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                )
+                proxyTouchEvent.isAccessible = true
+                module.hook(proxyTouchEvent).intercept(LauncherTouchHooker(fromGestureProxy = true))
+            }
+        }
         HookGuard.run("launcher_hooks") {
             val onPostResume = Activity::class.java.getDeclaredMethod("onPostResume")
-            val dispatchTouchEvent = Activity::class.java.getDeclaredMethod(
-                "dispatchTouchEvent",
-                MotionEvent::class.java,
-            )
             onPostResume.isAccessible = true
-            dispatchTouchEvent.isAccessible = true
             module.hook(onPostResume).intercept(LauncherLifecycleHooker(module))
-            module.hook(dispatchTouchEvent).intercept(LauncherTouchHooker())
             if (packageName == ASSISTANT_SCREEN_PACKAGE) {
                 installAssistantWindowHooks(module)
             }
@@ -283,18 +300,23 @@ class LauncherLifecycleHooker(private val module: XposedModule) : XposedInterfac
     }
 }
 
-class LauncherTouchHooker : XposedInterface.Hooker {
+private class LauncherTouchHooker(private val fromGestureProxy: Boolean = false) : XposedInterface.Hooker {
     override fun intercept(chain: XposedInterface.Chain): Any? {
-        val activity = chain.thisObject as? Activity
-        if (activity != null && LauncherPackageResolver.isAssistantScreen(activity)) {
-            return chain.proceed()
-        }
-        val event = chain.getArg(0) as? MotionEvent
-        val transform = LauncherTransformController.mapToContent(event)
+        val view = chain.thisObject as? View ?: return chain.proceed()
+        val event = chain.getArg(0) as? MotionEvent ?: return chain.proceed()
+        val inverse = if (fromGestureProxy) {
+            LauncherTransformController.proxyHomeTouchTransform(view, event)
+        } else {
+            LauncherTransformController.homeTouchTransform(view)
+        } ?: return chain.proceed()
+        val mappedEvent = MotionEvent.obtain(event)
         return try {
-            chain.proceed()
+            mappedEvent.transform(inverse)
+            val args = chain.args.toTypedArray()
+            args[0] = mappedEvent
+            chain.proceed(args)
         } finally {
-            LauncherTransformController.mapToScreen(event, transform)
+            mappedEvent.recycle()
         }
     }
 }

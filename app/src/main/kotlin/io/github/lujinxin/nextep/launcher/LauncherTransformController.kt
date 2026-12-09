@@ -184,10 +184,35 @@ object LauncherTransformController {
         }.getOrDefault(false)
     }
 
-    fun mapToContent(event: MotionEvent?): TouchCoordinateMapper.Transform? {
-        val transform = appliedTransform
-        return transform?.takeIf { TouchCoordinateMapper.toContent(event, it) }
+    internal fun homeTouchTransform(decor: View): Matrix? {
+        if (!ownsHomeTransform(decor)) return null
+
+        // HOME can update the decor while it is returning from an app. Invert the
+        // live window-local matrix, including the animation applied after view properties.
+        val properties = decor.matrix
+        val animation = decor.animationMatrix
+        val localToWindow = if (animation == null) properties else Matrix().apply {
+            setConcat(animation, properties)
+        }
+        if (localToWindow.isIdentity) return null
+        return Matrix().takeIf { localToWindow.invert(it) }
     }
+
+    internal fun proxyHomeTouchTransform(layer: View, event: MotionEvent): Matrix? {
+        if (!layer.isAttachedToWindow || !ownsHomeTransform(layer.rootView)) return null
+
+        // During HOME gestures, ColorOS dispatches directly to the drag layer. Its
+        // proxy callers subtract an on-screen origin, leaving the workspace scale
+        // in the event. Undo that offset, then map display coordinates to the layer.
+        val layerToScreen = Matrix().also(layer::transformMatrixToGlobal)
+        val eventToLayer = Matrix()
+        if (!layerToScreen.invert(eventToLayer)) return null
+        eventToLayer.preTranslate(event.rawX - event.x, event.rawY - event.y)
+        return eventToLayer.takeUnless { it.isIdentity }
+    }
+
+    private fun ownsHomeTransform(decor: View): Boolean =
+        decorReference.get() === decor && appliedTransform != null
 
     fun mapToContent(view: View, event: MotionEvent?): TouchCoordinateMapper.Transform? {
         val transform = assistantTransforms[view.rootView ?: view]

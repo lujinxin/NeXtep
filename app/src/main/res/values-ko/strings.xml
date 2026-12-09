@@ -20,11 +20,13 @@
     <string name="gesture_summary">오른쪽에서 왼쪽으로 스와이프하여 작업 공간을 열거나 닫습니다.</string>
     <string name="background_swipe_title">작은 창을 스와이프하여 백그라운드로 이동</string>
     <string name="background_swipe_summary">왼쪽 작은 창은 왼쪽으로, 오른쪽 작은 창은 오른쪽으로 스와이프합니다.</string>
+    <string name="automatic_video_capture_title">플로팅 동영상 자동 캡처</string>
+    <string name="automatic_video_capture_summary">플로팅 동영상을 세 번째 페이지에 자동으로 표시합니다. 끄면 두 번째 또는 세 번째 페이지의 버튼으로 표시할 수 있습니다.</string>
     <string name="window_animation_duration_title">창 전환 애니메이션 시간</string>
     <string name="window_animation_duration_summary">큰 창과 작은 창을 전환할 때 애니메이션 시간을 조절합니다.</string>
     <string name="window_animation_duration_value">%1$.1f초</string>
-    <string name="auto_minimize_title">상단 표시줄에서 전환 시 이전 앱 최소화</string>
-    <string name="auto_minimize_summary">이전 앱을 비어 있는 작은 창으로 이동합니다. 빈 창이 없으면 일반적으로 전환합니다.</string>
+    <string name="auto_minimize_title">상단 표시줄에서 전환할 때 메인 창 앱을 작은 창으로 축소</string>
+    <string name="auto_minimize_summary">메인 창의 앱을 비어 있는 작은 창으로 이동합니다. 빈 창이 없으면 백그라운드로 이동합니다.</string>
     <string name="navigation_buttons_title">3버튼 탐색 지원</string>
     <string name="navigation_buttons_summary">3버튼 탐색에서는 켜고 제스처 탐색에서는 끄세요. 시스템 탐색 방식을 변경한 후 이 스위치를 다시 전환하세요.</string>
     <string name="frost_title">반투명 유리</string>
@@ -156,7 +158,7 @@
     <string name="control_video_close">동영상 닫기</string>
     <string name="control_video_show_controls">동영상 컨트롤 표시</string>
     <string name="control_video_seek">재생 위치</string>
-    <string name="control_video_fullscreen">플레이어를 전체 화면으로 열기</string>
+    <string name="control_video_return_to_app">앱으로 돌아가 재생</string>
     <string name="content_share_failed">이 앱에서 콘텐츠 공유 화면을 열 수 없습니다.</string>
     <string name="content_share_no_target">앱이 표시된 작은 창에 놓아 공유하세요.</string>
     <string name="control_video_hide_controls">동영상 컨트롤 숨기기</string>
@@ -166,4 +168,9 @@
     <string name="block_system_drag_share_summary">작업 공간에서는 화면 아래 공유 추천이 이미지 등의 드래그를 가로채지 않도록 합니다. 작업 공간을 닫으면 원래대로 돌아갑니다.</string>
     <string name="return_after_sharing_title">공유 후 원래 앱으로 돌아가기</string>
     <string name="return_after_sharing_summary">공유 작업이 끝나면 드래그한 원래 앱을 주 창으로 되돌립니다. 끄면 공유 대상 앱을 주 창에 유지합니다.</string>
+    <string name="top_apps_search">앱 검색</string>
+    <string name="top_apps_search_close">앱 검색 닫기</string>
+    <string name="top_apps_search_empty">일치하는 앱이 없습니다</string>
+    <string name="top_apps_search_setting_title">앱 검색</string>
+    <string name="top_apps_search_setting_summary">앱 표시줄 맨 앞에 검색 버튼을 표시합니다.</string>
 </resources>

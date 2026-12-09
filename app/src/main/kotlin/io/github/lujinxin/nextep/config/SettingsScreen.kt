@@ -186,6 +186,14 @@ object SettingsScreen {
                     addView(settingDivider(activity))
                     addView(settingSwitchRow(
                         activity,
+                        activity.getString(R.string.automatic_video_capture_title),
+                        activity.getString(R.string.automatic_video_capture_summary),
+                        settings.automaticVideoCaptureEnabled,
+                        repository::setAutomaticVideoCaptureEnabled,
+                    ), matchWidth())
+                    addView(settingDivider(activity))
+                    addView(settingSwitchRow(
+                        activity,
                         activity.getString(R.string.block_system_drag_share_title),
                         activity.getString(R.string.block_system_drag_share_summary),
                         settings.blockSystemDragShareEnabled,
@@ -383,6 +391,27 @@ object SettingsScreen {
             selectContent(settings.contentMode)
             addView(sectionCard(activity).apply {
                 addView(sectionContent(activity).apply {
+                    addView(sectionTitle(activity, activity.getString(R.string.workspace_header_content_title)), matchWidth())
+                    addView(sectionDescription(activity, activity.getString(R.string.workspace_header_content_summary)), matchWidth())
+                    val monitorSettings = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        visibility = if (settings.headerContent.showsMonitor) View.VISIBLE else View.GONE
+                        addView(subsectionTitle(activity, activity.getString(R.string.workspace_monitor_title)), matchWidth())
+                        addView(sectionDescription(activity, activity.getString(R.string.workspace_monitor_summary)), matchWidth())
+                        addMonitorSelectors(activity, repository, settings.monitorItems)
+                    }
+                    addView(WorkspaceHeaderOrderView(activity, settings.headerContent) { content ->
+                        monitorSettings.visibility = if (content.showsMonitor) View.VISIBLE else View.GONE
+                        repository.setWorkspaceHeaderContent(content)
+                    }, matchWidth())
+                    addView(monitorSettings, matchWidth().apply {
+                        marginStart = dp(activity, 16)
+                        topMargin = dp(activity, 8)
+                    })
+                })
+            }, matchWidth().apply { bottomMargin = dp(activity, 14) })
+            addView(sectionCard(activity).apply {
+                addView(sectionContent(activity).apply {
                     addView(sectionTitle(activity, activity.getString(R.string.top_content_title)), matchWidth())
                     addView(sectionDescription(activity, activity.getString(R.string.top_content_summary)), matchWidth())
                     addView(com.google.android.material.chip.ChipGroup(activity).apply {
@@ -392,10 +421,6 @@ object SettingsScreen {
                     }, matchWidth().apply { topMargin = dp(activity, 10) })
                     addView(secondsSwitch, matchWidth())
                     addView(customEditor, matchWidth())
-                    addView(sectionTitle(activity, activity.getString(R.string.workspace_monitor_title)),
-                        matchWidth().apply { topMargin = dp(activity, 16) })
-                    addView(sectionDescription(activity, activity.getString(R.string.workspace_monitor_summary)), matchWidth())
-                    addMonitorSelectors(activity, repository, settings.monitorItems, settings.monitorHidden)
                 })
             }, matchWidth())
 
@@ -470,6 +495,13 @@ object SettingsScreen {
             addView(sectionCard(activity).apply {
                 addView(sectionContent(activity).apply {
                     addView(sectionTitle(activity, activity.getString(R.string.app_strip_title)), matchWidth())
+                    addView(settingSwitchRow(
+                        activity,
+                        activity.getString(R.string.top_apps_search_setting_title),
+                        activity.getString(R.string.top_apps_search_setting_summary),
+                        settings.appSearchEnabled,
+                        repository::setAppSearchEnabled,
+                    ), matchWidth())
                     addView(sectionDescription(activity, activity.getString(R.string.app_strip_summary)), matchWidth())
                     addView(modeSelector, matchWidth().apply { topMargin = dp(activity, 14) })
                     addView(modeDescription, matchWidth().apply { topMargin = dp(activity, 8) })
@@ -692,13 +724,10 @@ object SettingsScreen {
         activity: AppCompatActivity,
         repository: SettingsRepository,
         savedItems: List<String>,
-        savedHidden: Boolean,
     ) {
         val items = WorkspaceMetric.slots(savedItems).toMutableList()
-        var hidden = savedHidden
         val choices = listOf(null) + WorkspaceMetric.entries
         val choiceLabels = choices.map { activity.getString(it?.label ?: R.string.workspace_monitor_empty) }.toTypedArray()
-        val toggleVisibility = SettingsRowButton.create(activity).apply { setAllCaps(false) }
         val restoreDefaults = SettingsRowButton.create(activity).apply {
             setText(R.string.workspace_monitor_restore_defaults)
             setAllCaps(false)
@@ -717,8 +746,7 @@ object SettingsScreen {
             }
         }
         fun refreshButtons() {
-            toggleVisibility.setText(if (hidden) R.string.workspace_monitor_show else R.string.workspace_monitor_hide)
-            restoreDefaults.isEnabled = hidden || items != WorkspaceMetric.defaultSlots
+            restoreDefaults.isEnabled = items != WorkspaceMetric.defaultSlots
             buttons.forEachIndexed { index, button ->
                 val metric = WorkspaceMetric.fromId(items[index])
                 button.text = activity.getString(metric?.compactLabel ?: R.string.workspace_monitor_empty)
@@ -727,7 +755,7 @@ object SettingsScreen {
             }
         }
         fun saveMonitorSettings() {
-            repository.setWorkspaceMonitor(items, hidden)
+            repository.setWorkspaceMonitor(items)
             refreshButtons()
         }
         buttons.forEachIndexed { index, button ->
@@ -747,12 +775,7 @@ object SettingsScreen {
                     .show()
             }
         }
-        toggleVisibility.setOnClickListener {
-            hidden = !hidden
-            saveMonitorSettings()
-        }
         restoreDefaults.setOnClickListener {
-            hidden = false
             items.clear()
             items.addAll(WorkspaceMetric.defaultSlots)
             saveMonitorSettings()
@@ -772,9 +795,6 @@ object SettingsScreen {
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            addView(toggleVisibility, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = dp(activity, 8) })
             addView(restoreDefaults, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ))

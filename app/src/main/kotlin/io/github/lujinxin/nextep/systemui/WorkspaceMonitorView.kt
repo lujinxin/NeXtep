@@ -1,6 +1,7 @@
 package io.github.lujinxin.nextep.systemui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -79,6 +80,16 @@ internal class WorkspaceMonitorView(
         invalidate()
     }
 
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        updateTypography()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateTypography()
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         val inset = 5 * resources.displayMetrics.density
@@ -129,15 +140,20 @@ internal class WorkspaceMonitorView(
             val readings = runCatching { active.read(slots) }.getOrDefault(emptyMap())
             context.mainExecutor.execute {
                 if (session === active) {
+                    var readingsChanged = false
                     cells.forEach { (metric, cell) ->
                         val next = readings[metric]
                         // The first read establishes baselines for interval-based metrics.
                         // Retain the displayed reading while waiting for the follow-up.
                         if (next != null || !firstSample) {
                             val value = next ?: unavailable()
-                            if (cell.value != value) updateReading(metric, cell, value)
+                            if (cell.value != value) {
+                                updateReading(metric, cell, value)
+                                readingsChanged = true
+                            }
                         }
                     }
+                    if (readingsChanged) updateTypography()
                     postDelayed(tick, if (firstSample) FIRST_SAMPLE_FOLLOW_UP_MS else SAMPLE_INTERVAL_MS)
                 }
             }
@@ -149,6 +165,13 @@ internal class WorkspaceMonitorView(
             cell.label = AppLanguage.string(context, metric.compactLabel)
             updateReading(metric, cell, cell.value)
         }
+        updateTypography()
+    }
+
+    private fun updateTypography() {
+        // Weighted rows can differ by a pixel. Use the same height for all font sizes.
+        val rowHeight = cells.values.minOfOrNull { it.height } ?: return
+        cells.values.forEach { it.fitText(rowHeight) }
     }
 
     private fun updateReading(metric: WorkspaceMetric, cell: ReadingCell, value: String) {
@@ -168,6 +191,7 @@ internal class WorkspaceMonitorView(
     private class ReadingCell(context: Context, labelColor: Int, valueColor: Int) : View(context) {
         private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { color = labelColor }
         private val valuePaint = Paint(labelPaint).apply { color = valueColor }
+        private var textInset = 0f
 
         var label = ""
             set(text) {
@@ -185,8 +209,6 @@ internal class WorkspaceMonitorView(
 
         init {
             isScreenReaderFocusable = true
-            val inset = (8 * resources.displayMetrics.density).toInt()
-            setPaddingRelative(inset, 0, inset, 0)
         }
 
         fun setColors(labelColor: Int, valueColor: Int) {
@@ -195,20 +217,31 @@ internal class WorkspaceMonitorView(
             invalidate()
         }
 
+        fun fitText(rowHeight: Int) {
+            preparePaint(labelPaint, 11f, rowHeight)
+            preparePaint(valuePaint, 12f, rowHeight)
+
+            val labelWidth = labelPaint.measureText(label)
+            val valueWidth = valuePaint.measureText(value)
+            val density = resources.displayMetrics.density
+            val gap = MIN_LABEL_VALUE_GAP_DP * density
+            // Reclaim cell padding before squeezing any glyphs.
+            textInset = ((width - labelWidth - valueWidth - gap) / 2f)
+                .coerceIn(MIN_CELL_INSET_DP * density, PREFERRED_CELL_INSET_DP * density)
+            val availableWidth = (width - 2f * textInset - gap).coerceAtLeast(0f)
+            // A long reading may need to fit, but should not compress its field label.
+            val labelSpace = minOf(labelWidth, maxOf(availableWidth * 0.55f, availableWidth - valueWidth))
+            if (labelWidth > labelSpace) labelPaint.textScaleX = labelSpace / labelWidth
+            val valueSpace = availableWidth - labelSpace
+            if (valueWidth > valueSpace) valuePaint.textScaleX = valueSpace / valueWidth
+            invalidate()
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val left = paddingLeft.toFloat()
-            val right = (width - paddingRight).toFloat()
-            val availableWidth = right - left - 4 * resources.displayMetrics.density
-            if (availableWidth <= 0 || height <= 1 || label.isEmpty()) return
-
-            preparePaint(labelPaint, 10f)
-            preparePaint(valuePaint, 12f)
-            val textWidth = labelPaint.measureText(label) + valuePaint.measureText(value)
-            val scale = if (textWidth > availableWidth) availableWidth / textWidth else 1f
-            labelPaint.textScaleX = scale
-            valuePaint.textScaleX = scale
-
+            if (labelPaint.textScaleX <= 0 || labelPaint.textSize <= 0 || label.isEmpty()) return
+            val left = textInset
+            val right = width - textInset
             val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
             labelPaint.textAlign = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
             valuePaint.textAlign = if (rtl) Paint.Align.LEFT else Paint.Align.RIGHT
@@ -216,10 +249,10 @@ internal class WorkspaceMonitorView(
             canvas.drawText(value, if (rtl) left else right, baseline(valuePaint), valuePaint)
         }
 
-        private fun preparePaint(paint: Paint, sizeSp: Float) {
+        private fun preparePaint(paint: Paint, sizeSp: Float, rowHeight: Int) {
             paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, resources.displayMetrics)
             val lineHeight = paint.descent() - paint.ascent()
-            if (lineHeight > height) paint.textSize *= (height - 1f) / lineHeight
+            if (lineHeight > rowHeight) paint.textSize *= (rowHeight - 1).coerceAtLeast(0) / lineHeight
             paint.textScaleX = 1f
         }
 
@@ -227,6 +260,9 @@ internal class WorkspaceMonitorView(
     }
 
     companion object {
+        private const val PREFERRED_CELL_INSET_DP = 8f
+        private const val MIN_CELL_INSET_DP = 2f
+        private const val MIN_LABEL_VALUE_GAP_DP = 1f
         private const val FIRST_SAMPLE_FOLLOW_UP_MS = 500L
         private const val SAMPLE_INTERVAL_MS = 2_000L
         private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "NeXtep-workspace-monitor") }

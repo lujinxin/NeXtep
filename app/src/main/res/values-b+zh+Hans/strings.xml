@@ -20,11 +20,13 @@
     <string name="gesture_summary">从右侧向左滑动，打开或关闭工作区。</string>
     <string name="background_swipe_title">小窗 App 横滑退到后台</string>
     <string name="background_swipe_summary">左侧小窗向左滑，右侧小窗向右滑。</string>
+    <string name="automatic_video_capture_title">自动捕获视频小窗</string>
+    <string name="automatic_video_capture_summary">自动在第三页显示视频小窗。关闭后，可在第二页或第三页手动捕获。</string>
     <string name="window_animation_duration_title">窗口切换动画时长</string>
     <string name="window_animation_duration_summary">调整大窗与小窗切换时的动画速度。</string>
     <string name="window_animation_duration_value">%1$.1f 秒</string>
-    <string name="auto_minimize_title">顶栏切换时缩小原应用</string>
-    <string name="auto_minimize_summary">原应用移入空小窗，没有空位时正常切换。</string>
+    <string name="auto_minimize_title">顶栏切换时缩小主窗应用到小窗</string>
+    <string name="auto_minimize_summary">主窗应用移入空小窗，没有空位时移入后台。</string>
     <string name="navigation_buttons_title">虚拟按键适配</string>
     <string name="navigation_buttons_summary">使用三键导航时开启，手势导航请关闭。更改系统导航方式后，重新开关一次。</string>
     <string name="frost_title">磨砂玻璃</string>
@@ -46,7 +48,7 @@
     <string name="font_bold">粗体</string>
     <string name="font_size_value">字号：%1$d sp</string>
     <string name="top_text_size">顶部文字字号</string>
-    <string name="top_content_title">顶部内容</string>
+    <string name="top_content_title">顶部显示内容</string>
     <string name="top_content_summary">选项即时生效；自定义文本编辑后需点击保存文本。</string>
     <string name="sort_automatic">自动排序</string>
     <string name="sort_manual">手动排序</string>
@@ -156,7 +158,7 @@
     <string name="control_video_close">关闭视频</string>
     <string name="control_video_show_controls">显示视频操作</string>
     <string name="control_video_seek">播放进度</string>
-    <string name="control_video_fullscreen">全屏打开播放器</string>
+    <string name="control_video_return_to_app">返回 App 内播放</string>
     <string name="content_share_failed">无法在此应用中打开该内容的分享页面。</string>
     <string name="content_share_no_target">请松手到已有应用的小窗上进行分享。</string>
     <string name="control_video_hide_controls">隐藏视频操作</string>
@@ -166,4 +168,9 @@
     <string name="block_system_drag_share_summary">阻止系统底部推荐栏接管图片等内容的拖拽；退出工作区后恢复系统行为。</string>
     <string name="return_after_sharing_title">分享后返回原应用</string>
     <string name="return_after_sharing_summary">分享流程结束后，自动将拖出内容的原应用换回主窗；关闭后保留分享目标应用。</string>
+    <string name="top_apps_search">搜索应用</string>
+    <string name="top_apps_search_close">关闭应用搜索</string>
+    <string name="top_apps_search_empty">没有匹配的应用</string>
+    <string name="top_apps_search_setting_title">应用搜索</string>
+    <string name="top_apps_search_setting_summary">在 App 栏开头显示搜索按钮。</string>
 </resources>

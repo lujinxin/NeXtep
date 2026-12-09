@@ -77,7 +77,6 @@
     <string name="workspace_game_score">점수 %1$d · 최고 %2$d</string>
     <string name="workspace_game_title">아이콘 점프</string>
     <string name="workspace_game_jump">탭하여 점프</string>
-    <string name="workspace_game_welcome">이스터 에그를 발견했어요! 축하해요!</string>
     <string name="workspace_game_resume">일시정지 · 탭하여 계속</string>
     <string name="workspace_game_retry">충돌 · 탭하여 다시 시작</string>
     <string name="workspace_monitor_battery_cycles">배터리 충전 사이클</string>
@@ -118,4 +117,14 @@
     <string name="workspace_monitor_wifi_legacy">Wi-Fi a/b/g</string>
     <string name="workspace_monitor_duration_hours">%1$d시간 %2$02d분</string>
     <string name="workspace_monitor_duration_minutes">%1$d분</string>
+    <string name="workspace_header_content_title">상단 기능</string>
+    <string name="workspace_header_content_summary">작업 공간 상단을 위아래로 밀어 선택한 기능의 페이지를 전환하세요.</string>
+    <string name="workspace_header_monitor">모니터링 정보</string>
+    <string name="workspace_header_game">미니게임</string>
+    <string name="media_control_title">미디어 제어</string>
+    <string name="media_previous">이전 곡</string>
+    <string name="media_next">다음 곡</string>
+    <string name="media_not_playing">재생 중인 미디어 없음</string>
+    <string name="media_empty_hint">음악 앱을 열면 제어 버튼이 표시됩니다.</string>
+    <string name="media_open_failed">재생 앱을 열 수 없습니다.</string>
 </resources>

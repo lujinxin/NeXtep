@@ -1,8 +1,6 @@
 package io.github.lujinxin.nextep.systemui
 
-import android.animation.ValueAnimator
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,7 +12,6 @@ import android.view.View
 import androidx.core.graphics.drawable.toBitmap
 import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.config.AppLanguage
-import io.github.lujinxin.nextep.trigger.TriggerBroadcastContract
 import kotlin.random.Random
 
 internal class WorkspaceJumpGameView(context: Context, playerIcon: Drawable?) : View(context) {
@@ -49,12 +46,6 @@ internal class WorkspaceJumpGameView(context: Context, playerIcon: Drawable?) : 
     private var distance = 0f
     private var savedBest: Int? = null
     private var scoreText = ""
-    private var welcomeChecked = false
-    private var welcome: WorkspaceJumpWelcome? = null
-    private val welcomeTimeout = Runnable {
-        welcome = null
-        invalidate()
-    }
 
     fun setObstacleIcons(icons: Map<String, Bitmap>) {
         if (icons.keys != obstacleIcons.keys) remainingObstacleKeys.clear()
@@ -81,18 +72,13 @@ internal class WorkspaceJumpGameView(context: Context, playerIcon: Drawable?) : 
     fun setPageActive(visible: Boolean) {
         if (active == visible) return
         active = visible
-        if (!active) {
-            welcomeChecked = false
-            dismissWelcome()
-            if (phase == Phase.RUNNING) setPhase(Phase.PAUSED)
-        }
+        if (!active && phase == Phase.RUNNING) setPhase(Phase.PAUSED)
         lastFrame = 0L
         invalidate()
     }
 
     fun tap() {
         if (!active || width <= 0 || height <= 0) return
-        dismissWelcome()
         when (phase) {
             Phase.READY, Phase.LOST -> {
                 reset()
@@ -116,7 +102,6 @@ internal class WorkspaceJumpGameView(context: Context, playerIcon: Drawable?) : 
         val floor = height - dp(5f)
         val unit = minOf(dp(12f), (floor - dp(2f)) / 5.5f)
         if (unit < dp(3f)) return
-        maybeShowWelcome()
         val playerX = dp(14f)
         val playerSize = 1.65f * unit
         val obstacleSize = 1.5f * unit
@@ -131,42 +116,14 @@ internal class WorkspaceJumpGameView(context: Context, playerIcon: Drawable?) : 
                     Color.rgb(71, 130, 180))
             }
         }
-        val animatingWelcome = welcome?.draw(canvas, width.toFloat(), floor) == true
-        if (phase != Phase.RUNNING && welcome == null) {
+        if (phase != Phase.RUNNING) {
             text.textAlign = Paint.Align.CENTER
             canvas.drawText(AppLanguage.string(context, hint()), width / 2f, maxOf(dp(25f), height * 0.53f), text)
         }
         if (scoreText.isEmpty()) refreshScore()
         text.textAlign = Paint.Align.RIGHT
         canvas.drawText(scoreText, width - dp(4f), dp(12f), text)
-        if (active && (phase == Phase.RUNNING || animatingWelcome)) postInvalidateOnAnimation()
-    }
-
-    private fun maybeShowWelcome() {
-        if (welcomeChecked || !active || !isShown || width <= 0) return
-        welcomeChecked = true
-        // An in-place reinstall updates lastUpdateTime even when the version is unchanged.
-        val lastInstalledAt = try {
-            context.packageManager.getPackageInfo(
-                TriggerBroadcastContract.MODULE_PACKAGE,
-                PackageManager.PackageInfoFlags.of(0L),
-            ).lastUpdateTime
-        } catch (_: PackageManager.NameNotFoundException) {
-            return
-        }
-        if (lastInstalledAt <= 0L || records.getLong(WELCOME_INSTALL_TIME_KEY, 0L) == lastInstalledAt) return
-
-        val message = AppLanguage.string(context, R.string.workspace_game_welcome)
-        welcome = WorkspaceJumpWelcome(message, density, ValueAnimator.areAnimatorsEnabled())
-        records.edit().putLong(WELCOME_INSTALL_TIME_KEY, lastInstalledAt).apply()
-        postDelayed(welcomeTimeout, WELCOME_DURATION_MS)
-        announceForAccessibility(message)
-    }
-
-    private fun dismissWelcome() {
-        if (welcome == null) return
-        removeCallbacks(welcomeTimeout)
-        welcome = null
+        if (active && phase == Phase.RUNNING) postInvalidateOnAnimation()
     }
 
     private fun step(playerX: Float, playerSize: Float, unit: Float, obstacleSize: Float) {
@@ -265,8 +222,6 @@ internal class WorkspaceJumpGameView(context: Context, playerIcon: Drawable?) : 
 
     private companion object {
         const val BEST_SCORE_KEY = "best"
-        const val WELCOME_INSTALL_TIME_KEY = "welcome_install_time"
-        const val WELCOME_DURATION_MS = 2_400L
         const val JUMP_SECONDS = 0.66f
     }
 }

@@ -1,22 +1,34 @@
 package io.github.lujinxin.nextep.systemserver
 
 import android.content.Context
+import android.view.Display
 import android.view.SurfaceControl
+import android.view.WindowManager
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.workspace.SystemServerWorkspaceBridge
+import io.github.lujinxin.nextep.xposed.HookGuard
 
-/** A parked side task must not replace the foreground app's input-method target. */
+/** Keep the workspace editor's IME targeting consistent across overlays and display moves. */
 internal object WorkspaceImeTargetHook {
     private data class Move(val window: Any, val destination: Any)
     private val parkedWindow = ThreadLocal<Move?>()
+    @Suppress("DEPRECATION")
+    private val overlayWindowTypes = setOf(
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.TYPE_PHONE,
+        WindowManager.LayoutParams.TYPE_PRIORITY_PHONE,
+        WindowManager.LayoutParams.TYPE_SYSTEM_ALERT,
+        WindowManager.LayoutParams.TYPE_SYSTEM_OVERLAY,
+    )
     private val removeInputFocus by lazy {
         SurfaceControl.Transaction::class.java.getDeclaredMethod("removeCurrentInputFocus",
             Int::class.javaPrimitiveType).apply { isAccessible = true }
     }
     fun install(module: XposedModule, loader: ClassLoader) {
         val windowClass = loader.loadClass("com.android.server.wm.WindowState")
+        HookGuard.run("workspace_ime_overlay") { installOverlayLayeringFilter(module, windowClass) }
         val displayClass = loader.loadClass("com.android.server.wm.DisplayContent")
         val inputTargetClass = loader.loadClass("com.android.server.wm.InputTarget")
         module.hook(windowClass.getDeclaredMethod("onDisplayChanged", displayClass))
@@ -97,6 +109,40 @@ internal object WorkspaceImeTargetHook {
                 }
             })
         NeXtepLog.info("workspace_ime_target", "Installed foreground IME preservation during slot parking")
+    }
+
+    private fun installOverlayLayeringFilter(module: XposedModule, windowClass: Class<*>) {
+        val attrs = windowClass.getDeclaredField("mAttrs").apply { isAccessible = true }
+        val getDisplayId = windowClass.getMethod("getDisplayId").apply { isAccessible = true }
+        val targets = windowClass.declaredMethods.filter { method ->
+            (method.name == "canBeImeLayeringTarget" || method.name == "canBeImeTarget") &&
+                method.parameterCount == 0 && method.returnType == Boolean::class.javaPrimitiveType
+        }
+        check(targets.isNotEmpty()) { "No compatible IME layering predicate" }
+        val filter = object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val eligible = chain.proceed()
+                if (eligible != true || SystemServerWorkspaceBridge.observedActiveGeometry() == null) {
+                    return eligible
+                }
+                val window = chain.thisObject ?: return eligible
+                val params = attrs.get(window) as? WindowManager.LayoutParams ?: return eligible
+                if (params.type !in overlayWindowTypes ||
+                    (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0 ||
+                    getDisplayId.invoke(window) != Display.DEFAULT_DISPLAY
+                ) return eligible
+
+                // Android can layer the IME above a non-focusable overlay and
+                // attach it to the physical display. Let WM continue its normal
+                // search so the IME can stay attached to the scaled editor task.
+                return false
+            }
+        }
+        targets.forEach { method ->
+            method.isAccessible = true
+            module.hook(method).intercept(filter)
+        }
+        NeXtepLog.info("workspace_ime_overlay", "Installed workspace overlay IME layering filter")
     }
 
     private fun isFullscreen(window: Any): Boolean {

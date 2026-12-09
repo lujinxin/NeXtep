@@ -479,6 +479,48 @@ class SlotTaskCoordinator(
         }.isSuccess
     }
 
+    internal fun openMediaInMain(session: android.media.session.MediaController): Result<Unit> {
+        ensureMainThread()
+        if (!active || suspended) {
+            return Result.failure(IllegalStateException("Workspace transition is busy"))
+        }
+        if (transitionInProgress || recentSelectionPending) {
+            pendingSelection = { openMediaInMain(session) }
+            return Result.success(Unit)
+        }
+        return runCatching {
+            val pendingIntent = session.sessionActivity
+            val targetUser = pendingIntent?.creatorUserHandle ?: android.os.Process.myUserHandle()
+            val userId = io.github.lujinxin.nextep.framework.TaskInfoCompat.userIdentifier(targetUser)
+            val sourceSlot = slotRecords.indexOfFirst { record ->
+                val occupied = record.state as? SlotState.Occupied ?: return@indexOfFirst false
+                userId != null && occupied.component.packageName == session.packageName &&
+                    taskRepository.findTask(occupied.taskId)?.userId == userId
+            }
+            if (sourceSlot >= 0) {
+                val occupied = slotRecords[sourceSlot].state as SlotState.Occupied
+                runTransition("media swap slot=$sourceSlot task=${occupied.taskId}", mainSlotIndex = sourceSlot) {
+                    swapWithMain(sourceSlot, occupied)
+                }.getOrThrow()
+                return@runCatching
+            }
+            val launcherIntent = packageManager.getLaunchIntentForPackage(session.packageName)
+                ?.putExtra(TriggerBroadcastContract.EXTRA_TARGET_USER, targetUser)
+            if (launcherIntent != null) {
+                openInMain(launcherIntent).getOrThrow()
+                return@runCatching
+            }
+            // Some playback sessions expose a player activity without a launcher entry.
+            checkNotNull(pendingIntent) { "Media app has no launch target" }
+            check(pendingIntent.isActivity) { "Media session launch target is not an Activity" }
+            runTransition("media session main package=${session.packageName}") {
+                val options = android.app.ActivityOptions.makeBasic().apply { setLaunchDisplayId(Display.DEFAULT_DISPLAY) }
+                pendingIntent.send(applicationContext, 0, null, null, null, null, options.toBundle())
+                handler.postDelayed({ reconcileForeground("media session launched") }, MAIN_LAUNCH_POLL_MS)
+            }.getOrThrow()
+        }
+    }
+
     fun openExternalInMain(sourceIntent: Intent): Result<Unit> {
         ensureMainThread()
         if (!active || suspended) {
