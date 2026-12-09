@@ -2,13 +2,13 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "NeXtep 2.2.0 项目架构",
+    "title": "NeXtep 2.2.2 项目架构",
     "locale": "zh-CN",
     "quality_profile": "showcase",
     "output": "docs/architecture/nextep-architecture.html",
     "repository": {
       "url": "https://github.com/lujinxin/NeXtep.git",
-      "revision": "835ca6f345b88887c6509c928b2bd8c30cede4e3"
+      "revision": "e7fe50101464d16a2cf378475819b77379641548"
     },
     "views": [
       {
@@ -44,7 +44,7 @@
           "video-dock",
           "android"
         ],
-        "note": "屏幕上方以任务、功能、视频分页。功能页承载监测和游戏，主窗与已有小窗之间可拖拽分享。"
+        "note": "控制区包含任务、功能和视频页。功能页按设置顺序切换监测、媒体与小游戏，并可搜索应用。视频可手动接入或返回来源播放器。"
       },
       {
         "id": "energy",
@@ -94,8 +94,8 @@
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/SystemUiRuntime.kt",
-          "line": 320,
-          "end_line": 327,
+          "line": 325,
+          "end_line": 332,
           "label": "状态栏手势"
         },
         {
@@ -144,7 +144,7 @@
       "id": "config",
       "type": "frontend",
       "label": "设置与配置服务",
-      "sublabel": "监测布局 · 配置服务 · 诊断",
+      "sublabel": "行为开关 · 页面排序 · 设备缓存",
       "pos": [
         317,
         260
@@ -156,9 +156,9 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/SettingsRepository.kt",
-          "line": 64,
-          "end_line": 76,
-          "label": "监测项目读写与通知"
+          "line": 72,
+          "end_line": 95,
+          "label": "保存页面开关和顺序并通知 SystemUI"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/AdvancedScreen.kt",
@@ -168,8 +168,8 @@
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/WorkspaceConfigContract.kt",
-          "line": 120,
-          "end_line": 165,
+          "line": 134,
+          "end_line": 179,
           "label": "配置查询与回退"
         }
       ]
@@ -190,8 +190,8 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/SystemUiRuntime.kt",
-          "line": 100,
-          "end_line": 277,
+          "line": 101,
+          "end_line": 278,
           "label": "生命周期、手势装配与诊断应答"
         },
         {
@@ -202,8 +202,8 @@
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/WorkspaceConfigContract.kt",
-          "line": 120,
-          "end_line": 165,
+          "line": 134,
+          "end_line": 179,
           "label": "Binder、快照与广播回退"
         }
       ]
@@ -212,7 +212,7 @@
       "id": "windows",
       "type": "frontend",
       "label": "工作区窗口与交互",
-      "sublabel": "监测与游戏 · 最近任务",
+      "sublabel": "顶部功能 · 应用搜索",
       "pos": [
         960,
         80
@@ -224,21 +224,21 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/WorkspaceHeaderPager.kt",
-          "line": 30,
-          "end_line": 104,
-          "label": "顶部监测、游戏与滑动切换"
+          "line": 57,
+          "end_line": 74,
+          "label": "按保存顺序切换已启用功能"
         },
         {
-          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/WorkspaceMonitorView.kt",
-          "line": 110,
-          "end_line": 145,
-          "label": "只在面板可见时采样"
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/TopAppStripView.kt",
+          "line": 359,
+          "end_line": 410,
+          "label": "应用搜索与键盘焦点"
         },
         {
-          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/RecentTasksView.kt",
-          "line": 506,
-          "end_line": 547,
-          "label": "恢复任务、拖入小窗与后台锁定"
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/MediaControlView.kt",
+          "line": 116,
+          "end_line": 165,
+          "label": "媒体会话与播放控件"
         }
       ]
     },
@@ -286,8 +286,8 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/display/SlotTaskCoordinator.kt",
-          "line": 799,
-          "end_line": 850,
+          "line": 841,
+          "end_line": 892,
           "label": "拖拽分享与任务交换"
         },
         {
@@ -348,20 +348,20 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsLauncherHook.kt",
-          "line": 132,
-          "end_line": 133,
+          "line": 154,
+          "end_line": 154,
           "label": "独立宿主入口"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsLauncherHook.kt",
-          "line": 187,
-          "end_line": 197,
+          "line": 205,
+          "end_line": 215,
           "label": "按共享状态适配窗口"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsLauncherHook.kt",
-          "line": 295,
-          "end_line": 321,
+          "line": 318,
+          "end_line": 344,
           "label": "窗口附着与输入映射"
         }
       ]
@@ -394,8 +394,8 @@
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsLauncherHook.kt",
-          "line": 225,
-          "end_line": 236,
+          "line": 243,
+          "end_line": 254,
           "label": "启动重定向"
         }
       ]
@@ -445,7 +445,7 @@
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemserver/SystemServerHook.kt",
           "line": 22,
-          "end_line": 93,
+          "end_line": 94,
           "label": "系统服务适配入口"
         },
         {
@@ -477,8 +477,9 @@
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/framework/TaskSurfaceCompat.kt",
-          "line": 231,
-          "label": "Surface 呈现"
+          "line": 260,
+          "label": "Surface 呈现",
+          "end_line": 260
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/monitoring/BatterySample.kt",
@@ -526,7 +527,7 @@
       "id": "video",
       "type": "frontend",
       "label": "控制区视频界面",
-      "sublabel": "独立转向 · 进度与全屏",
+      "sublabel": "画面转向 · 返回播放",
       "pos": [
         960,
         520
@@ -538,9 +539,9 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaVideoView.kt",
-          "line": 130,
-          "end_line": 163,
-          "label": "全屏和进度控制"
+          "line": 125,
+          "end_line": 149,
+          "label": "归还小窗或返回 App 播放"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/workspace/ControlAreaVideoGeometry.kt",
@@ -594,15 +595,15 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemserver/ControlAreaVideoController.kt",
-          "line": 163,
-          "end_line": 274,
+          "line": 167,
+          "end_line": 281,
           "label": "保持同源嵌入与安全拒绝"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemserver/ControlAreaVideoController.kt",
-          "line": 515,
-          "end_line": 556,
-          "label": "原生全屏与画中画迁移"
+          "line": 526,
+          "end_line": 547,
+          "label": "展开画中画或调用原生返回控件"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/workspace/ControlAreaVideoContract.kt",

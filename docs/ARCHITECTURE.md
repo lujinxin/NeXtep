@@ -4,7 +4,7 @@ NeXtep keeps the stock ColorOS launcher and adds a SystemUI-owned workspace with
 
 ![NeXtep architecture](../assets/nextep-architecture.png)
 
-The diagram maps the process boundaries and responsibilities of the **2.2.0 implementation**. Explore the standalone [HTML viewer](architecture/nextep-architecture.html) or use the [JSON source](architecture/nextep-architecture.json). Source references point to commit `835ca6f345b88887c6509c928b2bd8c30cede4e3`.
+The diagram maps the process boundaries and responsibilities of the **2.2.2 implementation**. Explore the standalone [HTML viewer](architecture/nextep-architecture.html) or use the [JSON source](architecture/nextep-architecture.json). Source references point to commit `e7fe50101464d16a2cf378475819b77379641548`.
 
 ## Process ownership
 
@@ -37,7 +37,7 @@ Control broadcasts use `io.github.lujinxin.nextep.permission.CONTROL_WORKSPACE`,
 
 ## Configuration, language and app catalogue
 
-[`SettingsRepository`](../app/src/main/kotlin/io/github/lujinxin/nextep/config/SettingsRepository.kt) persists behavior switches, top content, typography, blur strength and app ordering in the APK process. App language uses Android's persisted application locales. Changes notify SystemUI, whose background executor refreshes configuration without blocking its main thread.
+[`SettingsRepository`](../app/src/main/kotlin/io/github/lujinxin/nextep/config/SettingsRepository.kt) persists behavior switches, enabled header pages and their order, top display content, typography, blur strength and app ordering in the APK process. App language uses Android's persisted application locales. Changes notify SystemUI, whose background executor refreshes configuration without blocking its main thread.
 
 [`WorkspaceConfigClient`](../app/src/main/kotlin/io/github/lujinxin/nextep/config/WorkspaceConfigContract.kt) reads configuration in this order:
 
@@ -65,7 +65,7 @@ These are separate presentation responsibilities inside SystemUI.
 
 [`MainTaskPresentationCoordinator`](../app/src/main/kotlin/io/github/lujinxin/nextep/task/MainTaskPresentationCoordinator.kt) handles foreground tasks on Display 0. HOME remains owned by launcher transforms. An ordinary fullscreen app uses `SurfaceTaskPresenter` and task-leash transforms, with bounds overrides cleared where required. Native freeform, PiP and split-screen surfaces keep their WM Shell ownership. Main-task transforms are restored before migration or workspace exit.
 
-[`NeXtepWindowController`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/NeXtepWindowController.kt) owns workspace windows, the viewport, visual transitions and slot coordination. [`ControlAreaPager`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaPager.kt) hosts the Tasks, Controls, and Video pages. On Controls, [`WorkspaceHeaderPager`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/WorkspaceHeaderPager.kt) switches between the selected monitoring readings and the jump game. Sampling pauses while hidden or locked, retains the last displayed values, and takes a short follow-up reading after resuming.
+[`NeXtepWindowController`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/NeXtepWindowController.kt) owns workspace windows, the viewport, visual transitions and slot coordination. [`ControlAreaPager`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaPager.kt) hosts the Tasks, Controls, and Video pages. On Controls, [`WorkspaceHeaderPager`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/WorkspaceHeaderPager.kt) cycles through the enabled monitoring, media controls, and jump game pages in the saved order. The app strip filters the launcher catalogue by app name or package name while its search field temporarily takes keyboard focus. Sampling pauses while hidden or locked, retains the last displayed values, and takes a short follow-up reading after resuming.
 
 [`RecentTasksView`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/RecentTasksView.kt) loads task previews while the Tasks page is visible. It delegates task restoration and drag-and-drop to the workspace coordinator. The ColorOS launcher owns native background locks and checks them again before clearing tasks.
 
@@ -92,7 +92,7 @@ Failed moves retain recovery information. On workspace exit, tasks must leave th
 
 [`ControlAreaVideoController`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemserver/ControlAreaVideoController.kt) borrows a supported non-secure native PiP or app video window, reparents its surface through a dock, and applies the shared `ControlAreaVideoGeometry`. Playback and audio remain in the source app. The picture is uniformly scaled and centered; fill mode crops to the viewport. The display-aligned video canvas remains independent of the phone-aligned panel, and transparent unused space reveals its frosted wallpaper.
 
-The video page exposes seeking and native full-screen controls when the source provides the corresponding capabilities. The controller checks the current playback session before applying a seek and restores the native PiP surface before the system starts a full-screen transition.
+The video page exposes seeking and return-to-player controls when the source provides the corresponding capabilities. Automatic floating video capture is configurable. The controller checks the current playback session before applying a seek and restores the native PiP surface before the system starts a full-screen transition.
 
 An already embedded, valid source stays docked through a rotation transition; only acquisition of a new source waits for transition completion. Locking, exit, source or host invalidation, and an explicit return restore the native parent. The SystemUI host waits for a restoration acknowledgement before releasing the borrowed ancestor. It retries a failed restoration and retains the isolated ancestor if restoration remains unconfirmed. Source-player black bars are not detected or removed.
 

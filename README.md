@@ -32,7 +32,7 @@
 
 The project primarily targets **OnePlus PLK110**, previously verified on **Android 16 / ColorOS 16**. Recent feature and compatibility testing is based on **Android 17 / ColorOS 17**. It relies on private Android and ColorOS behavior, so **other devices, ROM versions, and vendor launchers require adaptation**.
 
-**Beta channel: 2.2.2 beta1.** The stable branch is [main](https://github.com/lujinxin/NeXtep/tree/main). Published APKs are available from GitHub Releases.
+**Stable channel: 2.2.2.** Development builds are maintained on [beta](https://github.com/lujinxin/NeXtep/tree/beta). Published APKs are available from GitHub Releases.
 
 [Download and release notes](https://github.com/lujinxin/NeXtep/releases) · [Demo video on Bilibili](https://www.bilibili.com/video/BV1iKHj6fEtL)
 
@@ -65,7 +65,7 @@ The project primarily targets **OnePlus PLK110**, previously verified on **Andro
 
 Moving a slot app to the background frees the slot while retaining its task and leaving the main window unchanged. Opening an app from the launcher when it already occupies a slot exchanges it with the main window.
 
-The optional **Park the previous main app when switching** setting moves the previous main app into an empty slot when switching from the app strip. If no empty slot is available, the app switch proceeds normally. It is disabled by default.
+The optional **Minimize the main-window app when switching from the top bar** setting moves the previous main app into an empty slot when switching from the app strip. If all slots are occupied, the previous app moves to the background. It is disabled by default.
 
 ### Recent tasks
 
@@ -80,6 +80,7 @@ Drag text, images, or files from the main app onto an occupied slot to open the 
 
 ### App strip and cloned apps
 
+- **App search:** tap the fixed magnifying glass to find launchable apps by name or package name. The search button can be hidden in **Settings → App strip**.
 - **Automatic ordering:** arrange app shortcuts by recent usage; this is the default mode.
 - **Manual ordering:** choose up to **36 apps**, remove shortcuts, and long-press selected entries to reorder them.
 - **System app clones:** show cloned apps in the app strip and manual selection list, with clone labels to distinguish them from the original apps.
@@ -92,9 +93,11 @@ Drag text, images, or files from the main app onto an occupied slot to open the 
 
 These exclusions apply to the four-finger gesture. Other workspace entry points remain available.
 
-### Workspace monitoring
+### Top functions and workspace monitoring
 
-In **Settings → Top content → Workspace monitoring**, choose up to nine of 42 readings and use **Restore defaults** to reset the grid. The defaults cover upload and download speed, free storage, memory usage, CPU and GPU frequency and usage, and battery temperature. Other options include Wi-Fi link rates, cellular signal, cumulative traffic, screen brightness, processor temperatures, and battery cycle count. Availability varies by device and connection.
+In **Settings → Top functions**, enable monitoring, media controls, or the jump game independently. Drag the handles to reorder them, then swipe up or down in the workspace header to cycle through the enabled pages. The media controls show artwork and track details and provide previous, play/pause, and next actions when the media session supports them.
+
+When monitoring is enabled, open **Workspace monitoring** under **Top functions**, choose up to nine of 42 readings and use **Restore defaults** to reset the grid. The defaults cover upload and download speed, free storage, memory usage, CPU and GPU frequency and usage, and battery temperature. Other options include Wi-Fi link rates, cellular signal, cumulative traffic, screen brightness, processor temperatures, and battery cycle count. Availability varies by device and connection.
 
 The panel retains readings across screen lock and refreshes transfer rates shortly after unlock.
 
@@ -103,7 +106,7 @@ The panel retains readings across screen lock and refreshes transfer rates short
 The control area has **Tasks**, **Controls**, and **Video** pages. Supported floating video windows are detected and displayed automatically, with playback remaining in the source app. The supported sources are system picture-in-picture (PiP) and eligible app-provided floating video windows; OEM freeform windows and secure/protected video are not generally supported.
 
 1. Start playback in the source app and enable system PiP or the app's own floating video window.
-2. Open the workspace. A supported floating window automatically moves into the **Video** page.
+2. Open the workspace. With **Automatically capture floating video** enabled, a supported floating window moves into the **Video** page.
 3. Swipe left or right across the control area to switch between **Controls** and **Video**. If the window remains outside, use the video shortcut on **Controls** or tap **Show video here** on **Video**.
 
 Tap the embedded video to show compact glass controls. They hide automatically after a short delay.
@@ -112,7 +115,7 @@ Tap the embedded video to show compact glass controls. They hide automatically a
 |---------|----------|
 | Play / pause | Use the source app's media session or an available native player control. Availability depends on the player. |
 | Seek | Drag the progress slider when the player reports duration, playback position, and seek support. |
-| Open full-screen player | Use the player’s full-screen action when available. |
+| Return to playback in app | Open the original player through its native return action or expand system PiP. The button appears when a supported action is available. |
 | Show full picture / Fill area | Default to uniform scaling with the complete picture centered in both axes. Choose fill explicitly to crop the edges and cover the area. |
 | Return to floating window | Restore the original native window. The return shortcut on **Controls** provides the same action. |
 | Close | Request the source player's own close action when available. |
@@ -144,7 +147,7 @@ The control area and slot backgrounds use the wallpaper, including adaptations f
 
 | Setting | Options and behavior |
 |---------|----------------------|
-| Top content | NeXtep icon, time, date and weekday, blank, or custom text. The default is the icon; mode changes take effect immediately. |
+| Top display content | NeXtep icon, time, date and weekday, blank, or custom text. The default is the icon; mode changes take effect immediately. |
 | Clock seconds | Optional, disabled by default; the switch appears beside the time option. |
 | Custom text | The editor appears in custom-text mode. Drafts are remembered when switching modes; tap **Save text** to apply edits. |
 | Looping text | Disabled by default. Enable continuous scrolling for both short and long text; otherwise text is centered and overflow is ellipsized. Scrolling pauses while the workspace is hidden. |
@@ -226,7 +229,8 @@ These switches are on the **Settings** page; appearance and app ordering are des
 | Four-finger gesture | On | Pinch four fingers together to enter and spread them apart to exit. |
 | Block gestures in games | On | Suspend four-finger gestures when a recognized game is in the foreground or a slot. App blacklist exclusions can be configured separately. |
 | Swipe slot apps to the background | On | Enable or disable outward swipe dismissal. Dragging a slot to the control area remains available. |
-| Park the previous main app when switching | Off | Move the previous main app into an empty slot when switching from the app strip; switch normally if none is available. |
+| Minimize the main-window app when switching from the top bar | Off | Move the previous app into an empty slot, or send it to the background if all slots are occupied. |
+| Automatically capture floating video | On | Show supported floating video windows on the Video page. Turn this off to capture manually. |
 | Navigation-button adaptation | Off | Enable for three-button navigation and disable for gesture navigation. Toggle again after changing the system navigation mode. |
 | Block system drag suggestions in the workspace | On | Prevent ColorOS from taking over supported content drags inside the workspace. |
 | Return to the source app after sharing | On | Restore the source app in the main window when the share flow ends. |
