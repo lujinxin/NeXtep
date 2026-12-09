@@ -80,6 +80,7 @@ object SystemUiRuntime {
             lifecycleHandler.post {
                 if (::windowController.isInitialized) {
                     windowController.setSlotBackgroundSwipeEnabled(workspaceConfig.slotBackgroundSwipeEnabled)
+                    windowController.setAutomaticVideoCaptureEnabled(workspaceConfig.automaticVideoCaptureEnabled)
                     windowController.setNavigationButtonsEnabled(workspaceConfig.navigationButtonsEnabled)
                 }
                 if (::fourFingerGestures.isInitialized) fourFingerGestures.updateConfig(workspaceConfig)

@@ -34,6 +34,7 @@ object SystemServerHook {
         val controlVideoInputInstalled = HookGuard.run("control_video_input") {
             check(ControlAreaVideoInputHook.install(module, classLoader))
         }
+        HookGuard.run("control_video_media_sessions") { ControlAreaVideoMediaSessions.install(module, classLoader) }
         val nativeLayerHooker = NativeFloatingWindowLayerHooker()
         val panelRotationInstalled = HookGuard.run("workspace_panel_rotation") {
             WorkspacePanelRotationHook.install(module, classLoader)

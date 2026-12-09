@@ -77,7 +77,6 @@
     <string name="workspace_game_score">スコア %1$d · ベスト %2$d</string>
     <string name="workspace_game_title">アイコンジャンプ</string>
     <string name="workspace_game_jump">タップしてジャンプ</string>
-    <string name="workspace_game_welcome">イースターエッグ発見、おめでとう！</string>
     <string name="workspace_game_resume">一時停止 · タップして再開</string>
     <string name="workspace_game_retry">ぶつかりました · タップして再挑戦</string>
     <string name="workspace_monitor_battery_cycles">充電サイクル回数</string>
@@ -118,4 +117,14 @@
     <string name="workspace_monitor_wifi_legacy">Wi-Fi a/b/g</string>
     <string name="workspace_monitor_duration_hours">%1$d 時間 %2$02d 分</string>
     <string name="workspace_monitor_duration_minutes">%1$d 分</string>
+    <string name="workspace_header_content_title">上部の機能</string>
+    <string name="workspace_header_content_summary">ワークスペースの上部を上下にスワイプして、有効なページを切り替えます。</string>
+    <string name="workspace_header_monitor">モニター情報</string>
+    <string name="workspace_header_game">ミニゲーム</string>
+    <string name="media_control_title">メディア操作</string>
+    <string name="media_previous">前の曲</string>
+    <string name="media_next">次の曲</string>
+    <string name="media_not_playing">再生していません</string>
+    <string name="media_empty_hint">音楽アプリを開くと操作できます。</string>
+    <string name="media_open_failed">再生アプリを開けませんでした。</string>
 </resources>

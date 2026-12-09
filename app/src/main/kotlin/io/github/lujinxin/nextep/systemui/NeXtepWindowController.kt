@@ -56,6 +56,8 @@ class NeXtepWindowController(
     private var contentHighlightView: View? = null
     private var slotWindows: List<VirtualDisplaySlot> = emptyList()
     private var slotBackgroundSwipeEnabled = true
+    // Wait for saved settings before making any automatic capture requests.
+    private var automaticVideoCaptureEnabled = false
     private var frostStrength = 50
     private val swapAnimator = WorkspaceSwapAnimator(context)
     private val internalDrag = WorkspaceInternalDragController(
@@ -367,6 +369,11 @@ class NeXtepWindowController(
         slotWindows.forEach { it.view.setBackgroundSwipeEnabled(enabled) }
     }
 
+    fun setAutomaticVideoCaptureEnabled(enabled: Boolean) {
+        automaticVideoCaptureEnabled = enabled
+        controlAreaPager?.setAutomaticVideoCaptureEnabled(enabled)
+    }
+
     fun reconfigure(rotationOnly: Boolean = false): Result<WorkspaceGeometry> = runCatching {
         clearHomePreview()
         initializeIfNeeded()
@@ -437,6 +444,38 @@ class NeXtepWindowController(
         val geometry = geometry()
 
         addWindow(
+            title = "NeXtepSidebar",
+            view = sidebarPanel(geometry),
+            width = geometry.sidebarWidth,
+            height = geometry.contentHeight,
+            gravity = Gravity.TOP or if (sidebarSide == SidebarSide.LEFT) {
+                Gravity.START
+            } else {
+                Gravity.END
+            },
+            y = geometry.topHeight,
+            touchable = FeatureGate.TASK_SWAP.defaultEnabled,
+            windowType = windowType,
+        )
+        addWindow(
+            title = "NeXtepContentPanel",
+            view = FrameLayout(context).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                addView(View(context).also { contentHighlightView = it })
+            },
+            width = geometry.contentWidth,
+            height = geometry.contentHeight,
+            gravity = Gravity.TOP or if (sidebarSide == SidebarSide.LEFT) {
+                Gravity.END
+            } else {
+                Gravity.START
+            },
+            y = geometry.topHeight,
+            windowType = windowType,
+        )
+        // The IME is layered directly above its input window. Attach the top bar last
+        // so its search keyboard covers the sidebar and receives touches across the display.
+        addWindow(
             title = "NeXtepTopBar",
             view = TopAppStripView(
                 context = context,
@@ -465,6 +504,15 @@ class NeXtepWindowController(
                 },
                 onAppDragTouch = internalDrag::touch,
                 monitorSlots = ::energySnapshot,
+                requestSearchWindowFocus = ::setAppSearchWindowFocusable,
+                onMediaClicked = { session ->
+                    slotCoordinator?.openMediaInMain(session)?.onFailure { error ->
+                        NeXtepLog.warn("media_control", "Unable to open media app in main", error)
+                        android.widget.Toast.makeText(context,
+                            AppLanguage.string(context, R.string.media_open_failed),
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
             ).also { topAppStrip = it }.let { strip ->
                 ControlAreaPager(
                     context, strip,
@@ -487,42 +535,15 @@ class NeXtepWindowController(
                         visibleSlotTaskIds() + listOfNotNull(taskRepository.foregroundTask()?.taskId)
                     },
                     onFloatingPipBoundsChanged = ::setFloatingPipBounds,
-                ).also { controlAreaPager = it }
+                ).also {
+                    it.setAutomaticVideoCaptureEnabled(automaticVideoCaptureEnabled)
+                    controlAreaPager = it
+                }
             },
             width = geometry.screenWidth,
             height = geometry.topHeight,
             gravity = Gravity.TOP,
             touchable = true,
-            windowType = windowType,
-        )
-        addWindow(
-            title = "NeXtepSidebar",
-            view = sidebarPanel(geometry),
-            width = geometry.sidebarWidth,
-            height = geometry.contentHeight,
-            gravity = Gravity.TOP or if (sidebarSide == SidebarSide.LEFT) {
-                Gravity.START
-            } else {
-                Gravity.END
-            },
-            y = geometry.topHeight,
-            touchable = FeatureGate.TASK_SWAP.defaultEnabled,
-            windowType = windowType,
-        )
-        addWindow(
-            title = "NeXtepContentPanel",
-            view = FrameLayout(context).apply {
-                setBackgroundColor(Color.TRANSPARENT)
-                addView(View(context).also { contentHighlightView = it })
-            },
-            width = geometry.contentWidth,
-            height = geometry.contentHeight,
-            gravity = Gravity.TOP or if (sidebarSide == SidebarSide.LEFT) {
-                Gravity.END
-            } else {
-                Gravity.START
-            },
-            y = geometry.topHeight,
             windowType = windowType,
         )
         if (records.size != EXPECTED_WINDOW_COUNT) {
@@ -593,6 +614,26 @@ class NeXtepWindowController(
 
     private fun setFloatingPipBounds(bounds: Rect?) {
         rotationPanelHosts.forEach { it.setFloatingPipBounds(bounds) }
+    }
+
+    private fun setAppSearchWindowFocusable(focusable: Boolean): Boolean {
+        if (focusable && (!workspaceVisible || suspended)) return false
+        val record = records.firstOrNull { it.title == "NeXtepTopBar" } ?: return false
+        val params = record.view.layoutParams as? WindowManager.LayoutParams ?: return false
+        val previousFlags = params.flags
+        val previousInputMode = params.softInputMode
+        val focusFlag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        params.flags = if (focusable) params.flags and focusFlag.inv() else params.flags or focusFlag
+        params.softInputMode = if (focusable) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_UNSPECIFIED
+        return runCatching {
+            configureWindow(record, params, geometry())
+            windowManager.updateViewLayout(record.view, params)
+        }.onFailure { error ->
+            params.flags = previousFlags
+            params.softInputMode = previousInputMode
+            NeXtepLog.warn("top_apps", "Unable to update the app search window focus", error)
+        }.isSuccess
     }
 
     private fun applyWindowGeometry(geometry: WorkspaceGeometry, refreshControls: Boolean = true) {

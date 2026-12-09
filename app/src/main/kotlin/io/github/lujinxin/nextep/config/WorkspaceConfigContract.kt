@@ -38,6 +38,9 @@ data class WorkspaceTopConfig(
     val blockSystemDragShareEnabled: Boolean = WorkspaceConfigContract.DEFAULT_BLOCK_SYSTEM_DRAG_SHARE_ENABLED,
     val returnAfterSharingEnabled: Boolean = WorkspaceConfigContract.DEFAULT_RETURN_AFTER_SHARING_ENABLED,
     val monitorItems: List<String> = WorkspaceMetric.defaultSlots,
+    val automaticVideoCaptureEnabled: Boolean = WorkspaceConfigContract.DEFAULT_AUTOMATIC_VIDEO_CAPTURE_ENABLED,
+    val headerContent: WorkspaceHeaderContent = WorkspaceHeaderContent(),
+    val appSearchEnabled: Boolean = WorkspaceConfigContract.DEFAULT_APP_SEARCH_ENABLED,
 )
 
 object WorkspaceConfigContract {
@@ -45,6 +48,8 @@ object WorkspaceConfigContract {
     const val ACTION_QUERY = "io.github.lujinxin.nextep.action.QUERY_WORKSPACE_CONFIG"
     const val EXTRA_TITLE = "io.github.lujinxin.nextep.extra.TOP_TITLE"
     const val EXTRA_MONITOR_ITEMS = "io.github.lujinxin.nextep.extra.MONITOR_ITEMS_V2"
+    const val EXTRA_HEADER_CONTENT = "io.github.lujinxin.nextep.extra.HEADER_CONTENT"
+    const val EXTRA_HEADER_ORDER = "io.github.lujinxin.nextep.extra.HEADER_ORDER"
     internal const val EXTRA_LEGACY_MONITOR_ITEMS = "io.github.lujinxin.nextep.extra.MONITOR_ITEMS"
     const val EXTRA_CONTENT_MODE = "io.github.lujinxin.nextep.extra.TOP_CONTENT_MODE"
     const val EXTRA_SHOW_SECONDS = "io.github.lujinxin.nextep.extra.TOP_SHOW_SECONDS"
@@ -60,6 +65,10 @@ object WorkspaceConfigContract {
     const val EXTRA_FOUR_FINGER_GESTURE_BLOCK_GAMES = "io.github.lujinxin.nextep.extra.FOUR_FINGER_GESTURE_BLOCK_GAMES"
     const val EXTRA_FOUR_FINGER_GESTURE_BLACKLIST = "io.github.lujinxin.nextep.extra.FOUR_FINGER_GESTURE_BLACKLIST"
     const val EXTRA_SLOT_BACKGROUND_SWIPE_ENABLED = "io.github.lujinxin.nextep.extra.SLOT_BACKGROUND_SWIPE_ENABLED"
+    const val EXTRA_AUTOMATIC_VIDEO_CAPTURE_ENABLED = "io.github.lujinxin.nextep.extra.AUTOMATIC_VIDEO_CAPTURE_ENABLED"
+    const val DEFAULT_AUTOMATIC_VIDEO_CAPTURE_ENABLED = true
+    const val EXTRA_APP_SEARCH_ENABLED = "io.github.lujinxin.nextep.extra.APP_SEARCH_ENABLED"
+    const val DEFAULT_APP_SEARCH_ENABLED = true
     const val EXTRA_BLOCK_SYSTEM_DRAG_SHARE_ENABLED = "io.github.lujinxin.nextep.extra.BLOCK_SYSTEM_DRAG_SHARE_ENABLED"
     const val DEFAULT_BLOCK_SYSTEM_DRAG_SHARE_ENABLED = true
     const val EXTRA_RETURN_AFTER_SHARING_ENABLED = "io.github.lujinxin.nextep.extra.RETURN_AFTER_SHARING_ENABLED"
@@ -98,10 +107,12 @@ class WorkspaceConfigReceiver : BroadcastReceiver() {
     companion object {
         internal fun readConfig(context: Context): Bundle {
             val settings = SettingsRepository(context).topBarSettings()
-            val visibleMonitorItems = if (settings.monitorHidden) emptyList() else settings.monitorItems
+            val visibleMonitorItems = if (settings.headerContent.showsMonitor) settings.monitorItems else emptyList()
             return Bundle().apply {
                 putString(WorkspaceConfigContract.EXTRA_TITLE, settings.title)
                 putStringArrayList(WorkspaceConfigContract.EXTRA_MONITOR_ITEMS, ArrayList(visibleMonitorItems))
+                putString(WorkspaceConfigContract.EXTRA_HEADER_CONTENT, settings.headerContent.id)
+                putString(WorkspaceConfigContract.EXTRA_HEADER_ORDER, settings.headerContent.orderId)
                 putString(WorkspaceConfigContract.EXTRA_CONTENT_MODE, settings.contentMode)
                 putBoolean(WorkspaceConfigContract.EXTRA_SHOW_SECONDS, settings.showSeconds)
                 putInt(WorkspaceConfigContract.EXTRA_FROST_STRENGTH, settings.frostStrength)
@@ -116,6 +127,8 @@ class WorkspaceConfigReceiver : BroadcastReceiver() {
                 putStringArrayList(WorkspaceConfigContract.EXTRA_FOUR_FINGER_GESTURE_BLACKLIST,
                     ArrayList(settings.fourFingerGestureBlacklist.sorted()))
                 putBoolean(WorkspaceConfigContract.EXTRA_SLOT_BACKGROUND_SWIPE_ENABLED, settings.slotBackgroundSwipeEnabled)
+                putBoolean(WorkspaceConfigContract.EXTRA_AUTOMATIC_VIDEO_CAPTURE_ENABLED, settings.automaticVideoCaptureEnabled)
+                putBoolean(WorkspaceConfigContract.EXTRA_APP_SEARCH_ENABLED, settings.appSearchEnabled)
                 putBoolean(WorkspaceConfigContract.EXTRA_BLOCK_SYSTEM_DRAG_SHARE_ENABLED, settings.blockSystemDragShareEnabled)
                 putBoolean(WorkspaceConfigContract.EXTRA_RETURN_AFTER_SHARING_ENABLED, settings.returnAfterSharingEnabled)
                 putBoolean(WorkspaceConfigContract.EXTRA_AUTO_MINIMIZE_MAIN, settings.autoMinimizeMainOnTopAppSwitch)
@@ -222,11 +235,15 @@ object WorkspaceConfigClient {
     private fun parseConfig(extras: Bundle?): WorkspaceTopConfig? {
         if (extras == null || !extras.containsKey(WorkspaceConfigContract.EXTRA_CONTENT_MODE) ||
             !extras.containsKey(WorkspaceConfigContract.EXTRA_MANUAL_APP_ORDER)) return null
+        val monitorItems = extras.getStringArrayList(WorkspaceConfigContract.EXTRA_MONITOR_ITEMS)
+            ?: extras.getStringArrayList(WorkspaceConfigContract.EXTRA_LEGACY_MONITOR_ITEMS)
         return WorkspaceTopConfig(
-            monitorItems = extras.getStringArrayList(WorkspaceConfigContract.EXTRA_MONITOR_ITEMS)
-                ?.let(WorkspaceMetric::slots)
-                ?: extras.getStringArrayList(WorkspaceConfigContract.EXTRA_LEGACY_MONITOR_ITEMS)?.let(WorkspaceMetric::slots)
-                ?: WorkspaceMetric.defaultSlots,
+            monitorItems = monitorItems?.let(WorkspaceMetric::slots) ?: WorkspaceMetric.defaultSlots,
+            headerContent = WorkspaceHeaderContent.resolve(
+                extras.getString(WorkspaceConfigContract.EXTRA_HEADER_CONTENT),
+                monitorWasHidden = monitorItems?.isEmpty() == true,
+                orderId = extras.getString(WorkspaceConfigContract.EXTRA_HEADER_ORDER),
+            ),
             languageTag = extras.getString(WorkspaceConfigContract.EXTRA_LANGUAGE_TAG).orEmpty()
                 .takeIf { it in AppLanguage.languageTags }.orEmpty(),
             title = extras?.getString(WorkspaceConfigContract.EXTRA_TITLE)
@@ -266,6 +283,13 @@ object WorkspaceConfigClient {
             slotBackgroundSwipeEnabled = extras?.getBoolean(
                 WorkspaceConfigContract.EXTRA_SLOT_BACKGROUND_SWIPE_ENABLED, true,
             ) ?: true,
+            automaticVideoCaptureEnabled = extras.getBoolean(
+                WorkspaceConfigContract.EXTRA_AUTOMATIC_VIDEO_CAPTURE_ENABLED,
+                WorkspaceConfigContract.DEFAULT_AUTOMATIC_VIDEO_CAPTURE_ENABLED,
+            ),
+            appSearchEnabled = extras.getBoolean(
+                WorkspaceConfigContract.EXTRA_APP_SEARCH_ENABLED, WorkspaceConfigContract.DEFAULT_APP_SEARCH_ENABLED,
+            ),
             blockSystemDragShareEnabled = extras.getBoolean(
                 WorkspaceConfigContract.EXTRA_BLOCK_SYSTEM_DRAG_SHARE_ENABLED,
                 WorkspaceConfigContract.DEFAULT_BLOCK_SYSTEM_DRAG_SHARE_ENABLED,

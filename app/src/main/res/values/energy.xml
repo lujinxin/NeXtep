@@ -77,7 +77,6 @@
     <string name="workspace_game_score">Score %1$d · Best %2$d</string>
     <string name="workspace_game_title">Jump game</string>
     <string name="workspace_game_jump">Tap to jump</string>
-    <string name="workspace_game_welcome">Congrats, you found the Easter egg!</string>
     <string name="workspace_game_resume">Paused · tap to continue</string>
     <string name="workspace_game_retry">Hit · tap to retry</string>
     <string name="workspace_monitor_battery_cycles">Battery cycle count</string>
@@ -107,6 +106,23 @@
     <string name="workspace_monitor_uptime">Uptime</string>
     <string name="workspace_monitor_brightness">Screen brightness</string>
     <string name="workspace_monitor_auto_brightness">Auto brightness</string>
+    <item type="string" name="workspace_monitor_short_temperature_change">@string/energy_temperature_change</item>
+    <item type="string" name="workspace_monitor_short_charge_state">@string/energy_charge_state</item>
+    <item type="string" name="workspace_monitor_short_battery_power">@string/energy_battery_power</item>
+    <item type="string" name="workspace_monitor_short_average_discharge">@string/energy_average_discharge</item>
+    <item type="string" name="workspace_monitor_short_thermal_status">@string/energy_thermal_status</item>
+    <item type="string" name="workspace_monitor_short_power_save">@string/energy_power_save</item>
+    <item type="string" name="workspace_monitor_short_wifi_signal">@string/workspace_monitor_wifi_signal</item>
+    <item type="string" name="workspace_monitor_short_wifi_standard">@string/workspace_monitor_wifi_standard</item>
+    <item type="string" name="workspace_monitor_short_gpu_power">@string/workspace_monitor_gpu_power</item>
+    <item type="string" name="workspace_monitor_short_free_storage">@string/workspace_monitor_free_storage</item>
+    <item type="string" name="workspace_monitor_short_storage_usage">@string/workspace_monitor_storage_usage</item>
+    <item type="string" name="workspace_monitor_short_workspace_state">@string/energy_workspace_state</item>
+    <item type="string" name="workspace_monitor_short_slots">@string/energy_slots</item>
+    <item type="string" name="workspace_monitor_short_slot_frames">@string/energy_slot_frames</item>
+    <item type="string" name="workspace_monitor_short_task_queries">@string/energy_task_queries</item>
+    <item type="string" name="workspace_monitor_short_preview_captures">@string/energy_preview_captures</item>
+    <item type="string" name="workspace_monitor_short_host_cpu">@string/energy_host_cpu</item>
     <string name="workspace_monitor_hide">Hide</string>
     <string name="workspace_monitor_show">Show</string>
     <string name="workspace_monitor_restore_defaults">Restore defaults</string>
@@ -118,4 +134,14 @@
     <string name="workspace_monitor_wifi_legacy">Wi-Fi a/b/g</string>
     <string name="workspace_monitor_duration_hours">%1$dh %2$02dm</string>
     <string name="workspace_monitor_duration_minutes">%1$d min</string>
+    <string name="workspace_header_content_title">Top functions</string>
+    <string name="workspace_header_content_summary">Swipe up or down in the workspace header to switch between enabled pages.</string>
+    <string name="workspace_header_monitor">Monitoring information</string>
+    <string name="workspace_header_game">Mini-game</string>
+    <string name="media_control_title">Media controls</string>
+    <string name="media_previous">Previous track</string>
+    <string name="media_next">Next track</string>
+    <string name="media_not_playing">Nothing playing</string>
+    <string name="media_empty_hint">Open a music app to show controls.</string>
+    <string name="media_open_failed">Unable to open the media app.</string>
 </resources>

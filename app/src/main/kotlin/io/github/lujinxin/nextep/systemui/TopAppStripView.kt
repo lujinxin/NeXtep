@@ -8,17 +8,25 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.text.InputType
 import android.text.format.DateFormat
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
+import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
 import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.config.AppLanguage
 import io.github.lujinxin.nextep.config.TopContentMode
@@ -41,6 +49,8 @@ class TopAppStripView(
     private val onAppDragStarting: (View, Intent) -> Boolean,
     private val onAppDragTouch: (View, android.view.MotionEvent) -> Boolean,
     monitorSlots: () -> android.os.Bundle,
+    onMediaClicked: (android.media.session.MediaController) -> Unit,
+    private val requestSearchWindowFocus: (Boolean) -> Boolean,
 ) : FrameLayout(context) {
     private val repository = TopAppRepository(context)
     private val titleView = LoopingTitleView(context).apply {
@@ -72,7 +82,7 @@ class TopAppStripView(
             setImageDrawable(context.packageManager.getDefaultActivityIcon())
         }
     }
-    private val header = WorkspaceHeaderPager(context, monitorSlots, titleIcon.drawable)
+    private val header = WorkspaceHeaderPager(context, monitorSlots, titleIcon.drawable, onMediaClicked)
     private val appRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
@@ -109,6 +119,46 @@ class TopAppStripView(
         isHorizontalScrollBarEnabled = false
         isFillViewport = true
         addView(appRow, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+    }
+    private var appSearchOpen = false
+    private var searchImePending = false
+    private var shortcutScrollX = 0
+    private var shortcuts = emptyList<TopAppRepository.AppEntry>()
+    private var searchableApps = emptyList<TopAppRepository.AppEntry>()
+    private val appSearchButton = AppSearchButton(context).apply {
+        isFocusable = true
+        setOnClickListener {
+            if (appSearchOpen) closeAppSearch() else openAppSearch()
+        }
+    }
+    private val appSearchInput = object : EditText(context) {
+        override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+            if (appSearchOpen && keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeAppSearch()
+                return true
+            }
+            return super.onKeyPreIme(keyCode, event)
+        }
+    }.apply {
+        visibility = GONE
+        setSingleLine(true)
+        inputType = InputType.TYPE_CLASS_TEXT
+        imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        textSize = 14f
+        setTextColor(Color.WHITE)
+        setHintTextColor(Color.argb(210, 255, 255, 255))
+        setPaddingRelative(dp(8), 0, dp(8), 0)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(8).toFloat()
+            setColor(Color.argb(64, 0, 0, 0))
+            setStroke(dp(1), Color.argb(105, 255, 255, 255))
+        }
+        doAfterTextChanged { if (appSearchOpen) renderSearchResults(resetScroll = true) }
+        setOnEditorActionListener { _, action, _ ->
+            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+            hideSearchKeyboard()
+            true
+        }
     }
     private val leftButton = SideSelectionButton(context, SidebarSide.LEFT).apply {
         contentDescription = AppLanguage.string(context, R.string.window_side_left)
@@ -172,7 +222,12 @@ class TopAppStripView(
                     LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(WorkspaceControlMetrics.ACTION_HEIGHT_DP)),
                 )
                 addView(
-                    appScroll,
+                    LinearLayout(context).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(appSearchButton, LinearLayout.LayoutParams(dp(40), LayoutParams.MATCH_PARENT))
+                        addView(appSearchInput, LinearLayout.LayoutParams(0, dp(36), 1f))
+                        addView(appScroll, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1.35f))
+                    },
                     LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(APP_TILE_HEIGHT_DP)),
                 )
             },
@@ -215,6 +270,8 @@ class TopAppStripView(
         settingsButton.contentDescription = AppLanguage.string(context, R.string.open_settings)
         updateVideoActionDescription()
         dismissHint.text = AppLanguage.string(context, R.string.window_drop_background)
+        header.refreshLanguage()
+        updateSearchLabels()
         removeCallbacks(titleTick)
         titleTick.run()
         controlsChangedListener?.invoke()
@@ -265,6 +322,7 @@ class TopAppStripView(
     }
 
     override fun onDetachedFromWindow() {
+        closeAppSearch()
         removeCallbacks(titleTick)
         removeCallbacks(refreshRetry)
         context.unregisterReceiver(configChangedReceiver)
@@ -274,13 +332,81 @@ class TopAppStripView(
     fun setWorkspaceVisible(visible: Boolean) {
         if (visible && !workspaceVisible) refreshRetryCount = 0
         workspaceVisible = visible
-        if (!visible) removeCallbacks(refreshRetry)
-        else if (appRow.childCount == 0) refresh(force = true)
+        if (!visible) {
+            closeAppSearch()
+            removeCallbacks(refreshRetry)
+        } else if (appRow.childCount == 0) refresh(force = true)
         updateTitle()
         header.setWorkspaceVisible(visible)
     }
 
-    internal fun setMonitorControlsSelected(selected: Boolean) = header.setControlsSelected(selected)
+    internal fun setMonitorControlsSelected(selected: Boolean) {
+        if (!selected) closeAppSearch()
+        header.setControlsSelected(selected)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) appSearchInput.post(::showSearchKeyboard)
+    }
+
+    private fun updateSearchLabels() {
+        appSearchInput.hint = AppLanguage.string(context, R.string.top_apps_search)
+        appSearchButton.contentDescription = AppLanguage.string(context,
+            if (appSearchOpen) R.string.top_apps_search_close else R.string.top_apps_search)
+    }
+
+    private fun openAppSearch() {
+        if (!topConfig.appSearchEnabled || !workspaceVisible || internalAppDragActive ||
+            !requestSearchWindowFocus(true)) return
+        shortcutScrollX = appScroll.scrollX
+        appSearchOpen = true
+        searchImePending = true
+        appSearchButton.expanded = true
+        appSearchInput.visibility = VISIBLE
+        appSearchInput.requestFocus()
+        updateSearchLabels()
+        renderSearchResults(resetScroll = true)
+        appSearchInput.post(::showSearchKeyboard)
+        refresh(force = true)
+    }
+
+    private fun closeAppSearch() {
+        if (!appSearchOpen) return
+        appSearchOpen = false
+        searchImePending = false
+        hideSearchKeyboard()
+        appSearchInput.clearFocus()
+        appSearchInput.text.clear()
+        appSearchInput.visibility = GONE
+        appSearchButton.expanded = false
+        requestSearchWindowFocus(false)
+        updateSearchLabels()
+        renderApps(shortcuts, scrollX = shortcutScrollX)
+    }
+
+    private fun showSearchKeyboard() {
+        if (!searchImePending || !appSearchInput.hasWindowFocus()) return
+        appSearchInput.requestFocus()
+        val insets = appSearchInput.windowInsetsController ?: return
+        searchImePending = false
+        insets.show(WindowInsets.Type.ime())
+    }
+
+    private fun hideSearchKeyboard() {
+        searchImePending = false
+        context.getSystemService(InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(appSearchInput.windowToken, 0)
+    }
+
+    private fun renderSearchResults(resetScroll: Boolean = false) {
+        val query = appSearchInput.text.toString().trim()
+        val results = if (query.isEmpty()) shortcuts else searchableApps.filter {
+            it.label.contains(query, ignoreCase = true) ||
+                it.launchIntent.component?.packageName?.contains(query, ignoreCase = true) == true
+        }
+        renderApps(results, searching = true, scrollX = if (resetScroll) 0 else appScroll.scrollX)
+    }
 
     internal fun setMonitorWallpaperLight(light: Boolean) = header.setWallpaperLight(light)
 
@@ -341,16 +467,13 @@ class TopAppStripView(
         if (!force && now - lastRefreshAt < REFRESH_INTERVAL_MS) return
         loading = true
         val generation = ++refreshGeneration
+        val fallbackConfig = topConfig
         Thread({
             val config = WorkspaceConfigClient.queryOrNull(context)
             if (config != null) AppLanguage.updateHostLanguage(config.languageTag)
-            val result = config?.let {
-                runCatching {
-                    repository.load(
-                        if (config.manualAppOrder) config.appComponents else emptyList(),
-                        manualOrder = config.manualAppOrder,
-                    )
-                }
+            val appOrder = config ?: fallbackConfig
+            val result = runCatching {
+                repository.load(appOrder.appComponents, manualOrder = appOrder.manualAppOrder)
             }
             post {
                 if (generation != refreshGeneration) return@post
@@ -358,25 +481,28 @@ class TopAppStripView(
                 if (config != null) {
                     onFrostStrengthChanged(config.frostStrength)
                     topConfig = config
+                    if (!config.appSearchEnabled) closeAppSearch()
+                    appSearchButton.visibility = if (config.appSearchEnabled) VISIBLE else GONE
                     updateTitle()
-                    header.setItems(config.monitorItems)
-                    result?.onSuccess { snapshot ->
+                    header.setContent(config.headerContent, config.monitorItems)
+                } else {
+                    // Retain the last verified title and shortcuts when preferences are unavailable.
+                    NeXtepLog.warn("top_apps", "Config unavailable; retaining previous top content and App order")
+                }
+                result.onSuccess { snapshot ->
+                    searchableApps = snapshot.searchableApps
+                    if (config != null) {
                         refreshRetryCount = 0
                         lastRefreshAt = System.currentTimeMillis()
                         header.setObstacleIcons(snapshot.obstacleIcons)
-                        renderApps(snapshot.visibleApps)
-                    }?.onFailure { error ->
-                        NeXtepLog.error("top_apps", "Unable to load App strip", error)
-                        // A temporary catalogue failure must not erase the
-                        // last successfully rendered user selection.
-                        scheduleRefreshRetry()
+                        shortcuts = snapshot.visibleApps
                     }
-                } else {
-                    // A failed IPC query says nothing about the user's preferences.
-                    // Retain both the title mode and the already rendered app order.
-                    NeXtepLog.warn("top_apps", "Config unavailable; retaining previous top content and App order")
-                    scheduleRefreshRetry()
+                    if (appSearchOpen) renderSearchResults()
+                    else if (config != null) renderApps(shortcuts)
+                }.onFailure { error ->
+                    NeXtepLog.error("top_apps", "Unable to load App strip", error)
                 }
+                if (config == null || result.isFailure) scheduleRefreshRetry()
                 if (refreshPending) {
                     refreshPending = false
                     refresh(force = true)
@@ -425,35 +551,54 @@ class TopAppStripView(
         )
     }
 
-    private fun renderApps(entries: List<TopAppRepository.AppEntry>) {
+    private fun renderApps(
+        entries: List<TopAppRepository.AppEntry>,
+        searching: Boolean = false,
+        scrollX: Int = appScroll.scrollX,
+    ) {
         // Keep the touch-owning tile attached until its drag finishes.
         if (internalAppDragActive) { deferredApps = entries; return }
-        val scrollX = appScroll.scrollX
+        appRow.gravity = if (searching) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
         appRow.removeAllViews()
         if (entries.isEmpty()) {
-            appRow.addView(messageView(AppLanguage.string(context, R.string.apps_none_available)))
+            val message = if (searching) R.string.top_apps_search_empty else R.string.apps_none_available
+            appRow.addView(messageView(AppLanguage.string(context, message)))
         } else {
-            entries.forEach { entry -> appRow.addView(appTile(entry)) }
+            entries.forEach { entry -> appRow.addView(appTile(entry, searching)) }
         }
         appScroll.post { appScroll.scrollTo(scrollX, 0) }
         NeXtepLog.info("top_apps", "Rendered ${entries.size} launcher activities")
     }
 
-    private fun appTile(entry: TopAppRepository.AppEntry): View = LinearLayout(context).apply {
+    private fun appTile(entry: TopAppRepository.AppEntry, searching: Boolean): View = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         isClickable = true
-        isLongClickable = true
+        isLongClickable = !searching
         contentDescription = entry.label
+        val iconSize = dp(if (searching) 26 else WorkspaceControlMetrics.APP_ICON_SIZE_DP)
         addView(
             ImageView(context).apply {
                 setImageDrawable(entry.icon)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             },
-            LinearLayout.LayoutParams(dp(WorkspaceControlMetrics.APP_ICON_SIZE_DP), dp(WorkspaceControlMetrics.APP_ICON_SIZE_DP)),
+            LinearLayout.LayoutParams(iconSize, iconSize),
         )
+        if (searching) addView(TextView(context).apply {
+            text = entry.label
+            textSize = 10f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         layoutParams = LinearLayout.LayoutParams(dp(APP_TILE_WIDTH_DP), LayoutParams.MATCH_PARENT)
-        setOnClickListener { onAppClicked(Intent(entry.launchIntent)) }
+        setOnClickListener {
+            if (searching) closeAppSearch()
+            onAppClicked(Intent(entry.launchIntent))
+        }
+        if (searching) return@apply
         setOnLongClickListener { tile ->
             val started = onAppDragStarting(tile, Intent(entry.launchIntent))
             internalAppDragActive = started
@@ -564,6 +709,34 @@ private abstract class ActionGlyphButton(context: Context) : View(context) {
     abstract fun drawGlyph(canvas: Canvas, paint: Paint, cx: Float, cy: Float, radius: Float)
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
+}
+
+private class AppSearchButton(context: Context) : ActionGlyphButton(context) {
+    var expanded = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.Button"
+    }
+
+    override fun drawGlyph(canvas: Canvas, paint: Paint, cx: Float, cy: Float, radius: Float) {
+        if (expanded) {
+            val extent = radius * 0.56f
+            canvas.drawLine(cx - extent, cy - extent, cx + extent, cy + extent, paint)
+            canvas.drawLine(cx + extent, cy - extent, cx - extent, cy + extent, paint)
+        } else {
+            val centerX = cx - radius * 0.17f
+            val centerY = cy - radius * 0.17f
+            canvas.drawCircle(centerX, centerY, radius * 0.57f, paint)
+            canvas.drawLine(cx + radius * 0.23f, cy + radius * 0.23f,
+                cx + radius * 0.73f, cy + radius * 0.73f, paint)
+        }
+    }
 }
 
 private class GearButton(context: Context) : ActionGlyphButton(context) {

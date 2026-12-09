@@ -39,6 +39,17 @@ class NativeVideoWindowCloseTest {
         assertEquals("android.widget.FrameLayout@a0d58d7", NativeVideoWindowClose.findCloseTarget(hongguoHierarchy()))
     }
 
+    @Test fun bilibiliReturnToDetailDoesNotRequireAnImageViewGlyph() {
+        val root = "android.widget.FrameLayout@a getVisibility()=7,VISIBLE " +
+            "layout:getWidth()=3,600 layout:getHeight()=3,430"
+        val widget = "com.bilibili.app.comm.ugc.miniplayer.common.widget.UgcMiniPlayerFullScreenWidget@b"
+        val control = node(1, "b", "outside_resume_detail")
+            .replace("android.widget.ImageView@b", widget) + " mLeft=3,480 mTop=1,0"
+        val hierarchy = listOf(root, control).joinToString("\n")
+        assertEquals(widget, NativeVideoWindowControls.findControls(hierarchy).fullscreen)
+        assertNull(NativeVideoWindowControls.findControls(hierarchy.replace("mLeft=3,480", "mLeft=1,0")).fullscreen)
+    }
+
     @Test fun geometricControlsNeverApplyToUnrecognizedWindows() {
         assertNull(NativeVideoWindowClose.findCloseTarget(hongguoHierarchy()
             .replace("com.dragon.read.component.shortvideo.impl.floatwindow.FloatingWindowLayout", "android.widget.FrameLayout")))

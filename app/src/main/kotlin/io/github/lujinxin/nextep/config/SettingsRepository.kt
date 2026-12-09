@@ -28,7 +28,9 @@ class SettingsRepository(private val context: Context) {
         val blockSystemDragShareEnabled: Boolean = WorkspaceConfigContract.DEFAULT_BLOCK_SYSTEM_DRAG_SHARE_ENABLED,
         val returnAfterSharingEnabled: Boolean = WorkspaceConfigContract.DEFAULT_RETURN_AFTER_SHARING_ENABLED,
         val monitorItems: List<String> = WorkspaceMetric.defaultSlots,
-        val monitorHidden: Boolean = false,
+        val headerContent: WorkspaceHeaderContent = WorkspaceHeaderContent(),
+        val automaticVideoCaptureEnabled: Boolean = WorkspaceConfigContract.DEFAULT_AUTOMATIC_VIDEO_CAPTURE_ENABLED,
+        val appSearchEnabled: Boolean = WorkspaceConfigContract.DEFAULT_APP_SEARCH_ENABLED,
     )
 
     fun topBarSettings(): TopBarSettings = TopBarSettings(
@@ -68,13 +70,33 @@ class SettingsRepository(private val context: Context) {
             ?.split(',')?.let(WorkspaceMetric::slots)
             ?: preferences.getString("workspace_monitor_items", null)?.split(',')?.let(WorkspaceMetric::slots)
             ?: WorkspaceMetric.defaultSlots,
-        monitorHidden = preferences.getBoolean("workspace_monitor_hidden", false),
+        headerContent = WorkspaceHeaderContent.resolve(
+            preferences.getString(KEY_WORKSPACE_HEADER_CONTENT, null),
+            monitorWasHidden = preferences.getBoolean("workspace_monitor_hidden", false),
+            orderId = preferences.getString(KEY_WORKSPACE_HEADER_ORDER, null),
+        ),
+        automaticVideoCaptureEnabled = preferences.getBoolean(
+            KEY_AUTOMATIC_VIDEO_CAPTURE_ENABLED, WorkspaceConfigContract.DEFAULT_AUTOMATIC_VIDEO_CAPTURE_ENABLED,
+        ),
+        appSearchEnabled = preferences.getBoolean(KEY_APP_SEARCH_ENABLED, WorkspaceConfigContract.DEFAULT_APP_SEARCH_ENABLED),
     )
 
-    internal fun setWorkspaceMonitor(items: List<String>, hidden: Boolean) {
+    fun setAppSearchEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_APP_SEARCH_ENABLED, enabled).apply()
+        notifyTopContentChanged()
+    }
+
+    internal fun setWorkspaceHeaderContent(content: WorkspaceHeaderContent) {
+        preferences.edit().putString(KEY_WORKSPACE_HEADER_CONTENT, content.id)
+            .putString(KEY_WORKSPACE_HEADER_ORDER, content.orderId)
+            .putBoolean("workspace_monitor_hidden", !content.showsMonitor)
+            .apply()
+        notifyTopContentChanged()
+    }
+
+    internal fun setWorkspaceMonitor(items: List<String>) {
         preferences.edit()
             .putString("workspace_monitor_items_v2", WorkspaceMetric.slots(items).joinToString(","))
-            .putBoolean("workspace_monitor_hidden", hidden)
             .apply()
         notifyTopContentChanged()
     }
@@ -118,6 +140,11 @@ class SettingsRepository(private val context: Context) {
 
     fun setSlotBackgroundSwipeEnabled(enabled: Boolean) {
         preferences.edit().putBoolean("slot_background_swipe_enabled", enabled).apply()
+        notifyTopContentChanged()
+    }
+
+    fun setAutomaticVideoCaptureEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_AUTOMATIC_VIDEO_CAPTURE_ENABLED, enabled).apply()
         notifyTopContentChanged()
     }
 
@@ -206,6 +233,8 @@ class SettingsRepository(private val context: Context) {
 
     private companion object {
         const val KEY_TOP_TITLE = "top_title"
+        const val KEY_WORKSPACE_HEADER_CONTENT = "workspace_header_content"
+        const val KEY_WORKSPACE_HEADER_ORDER = "workspace_header_order"
         const val KEY_TOP_APPS = "top_apps"
         const val KEY_MANUAL_APP_ORDER = "manual_app_order"
         const val KEY_SWAP_ANIMATION_DURATION_MS = "window_swap_animation_duration_ms"
@@ -214,6 +243,8 @@ class SettingsRepository(private val context: Context) {
         const val KEY_FOUR_FINGER_GESTURE_BLACKLIST = "four_finger_gesture_blacklist"
         const val KEY_BLOCK_SYSTEM_DRAG_SHARE_ENABLED = "block_system_drag_share_enabled"
         const val KEY_RETURN_AFTER_SHARING_ENABLED = "return_after_sharing_enabled"
+        private const val KEY_AUTOMATIC_VIDEO_CAPTURE_ENABLED = "automatic_video_capture_enabled"
+        private const val KEY_APP_SEARCH_ENABLED = "app_search_enabled"
         const val DEFAULT_TOP_TITLE = ""
         const val COMPONENT_SEPARATOR = "\n"
         const val MAX_TOP_APPS = 36

@@ -65,6 +65,7 @@ internal class ControlAreaVideoView(
     private var nativeInputAvailable = false
     private var controlsVisible = false
     private val capturePolicy = ControlAreaVideoCapturePolicy()
+    private var automaticCaptureEnabled = false
     private var automaticCaptureScheduled = false
     private var automaticCaptureAt = 0L
     private var automaticCaptureSourceId = 0L
@@ -127,23 +128,23 @@ internal class ControlAreaVideoView(
     private val closeButton = VideoGlassButton(context, VideoGlassButton.Icon.CLOSE).apply {
         setOnClickListener { closeVideo() }
     }
-    private val nativeFullscreenButton = VideoGlassButton(context, VideoGlassButton.Icon.FULLSCREEN).apply {
+    private val returnToAppButton = VideoGlassButton(context, VideoGlassButton.Icon.OPEN_PLAYER).apply {
         setOnClickListener {
-            if (canShowControls() && state.nativeFullscreenBounds != null) {
+            if (canShowControls() && state.canReturnToApp) {
                 runCatching {
                     ControlAreaVideoContract.sendCommand(context, session,
                         ControlAreaVideoContract.COMMAND_FULLSCREEN, state.sourceId)
-                }.onFailure { NeXtepLog.warn("control_video", "Native fullscreen request failed", it) }
+                    setControlsVisible(false)
+                }.onFailure { NeXtepLog.warn("control_video", "Return to player request failed", it) }
             }
         }
     }
     private val videoControls = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
-        addView(playbackButton, LinearLayout.LayoutParams(dp(48), dp(48)))
-        addView(sizingButton, LinearLayout.LayoutParams(dp(48), dp(48)))
-        addView(nativeFullscreenButton, LinearLayout.LayoutParams(dp(48), dp(48)))
-        addView(releaseButton, LinearLayout.LayoutParams(dp(48), dp(48)))
-        addView(closeButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val buttons = listOf(playbackButton, sizingButton, returnToAppButton, releaseButton, closeButton)
+        buttons.forEach { button ->
+            addView(button, LinearLayout.LayoutParams(0, dp(48), 1f))
+        }
     }
     private val controlsButton = VideoGlassButton(context, VideoGlassButton.Icon.MORE).apply {
         setOnClickListener { setControlsVisible(true) }
@@ -223,10 +224,20 @@ internal class ControlAreaVideoView(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        if (progressControls.visibility != GONE && measuredWidth > 0 && measuredHeight > 0) {
-            val viewport = ControlAreaVideoGeometry.viewport(measuredWidth, measuredHeight, panelRotation,
-                ControlAreaVideoGeometry.Clip(0, 0, measuredWidth, measuredHeight))
-            progressControls.measure(MeasureSpec.makeMeasureSpec((viewport.width - dp(16)).coerceAtLeast(1), MeasureSpec.EXACTLY),
+        if (measuredWidth <= 0 || measuredHeight <= 0) return
+        val viewport = ControlAreaVideoGeometry.viewport(measuredWidth, measuredHeight, panelRotation,
+            ControlAreaVideoGeometry.Clip(0, 0, measuredWidth, measuredHeight))
+        val availableWidth = (viewport.width - dp(16)).coerceAtLeast(1)
+        if (videoControls.visibility == VISIBLE) {
+            val buttonCount = (0 until videoControls.childCount).count {
+                videoControls.getChildAt(it).visibility != GONE
+            }
+            val rowWidth = minOf(buttonCount * dp(48), availableWidth)
+            videoControls.measure(MeasureSpec.makeMeasureSpec(rowWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(dp(48), MeasureSpec.EXACTLY))
+        }
+        if (progressControls.visibility != GONE) {
+            progressControls.measure(MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(minOf(dp(36), viewport.height), MeasureSpec.EXACTLY))
         }
     }
@@ -313,8 +324,14 @@ internal class ControlAreaVideoView(
 
     fun captureVideo() = requestCapture(automatic = false)
 
+    fun setAutomaticCaptureEnabled(enabled: Boolean) {
+        if (automaticCaptureEnabled == enabled) return
+        automaticCaptureEnabled = enabled
+        scheduleAutomaticCapture()
+    }
+
     private fun requestCapture(automatic: Boolean) {
-        if (!canCaptureVideo()) return
+        if ((automatic && !automaticCaptureEnabled) || !canCaptureVideo()) return
         val sourceId = state.sourceId
         val now = SystemClock.uptimeMillis()
         capturePolicy.update(sourceId, state.available, state.embedded, state.reason, now)
@@ -397,7 +414,7 @@ internal class ControlAreaVideoView(
     private fun scheduleAutomaticCapture() {
         val now = SystemClock.uptimeMillis()
         capturePolicy.update(state.sourceId, state.available, state.embedded, state.reason, now)
-        val delay = if (canCaptureVideo()) capturePolicy.nextAutomaticDelay(now) else null
+        val delay = if (automaticCaptureEnabled && canCaptureVideo()) capturePolicy.nextAutomaticDelay(now) else null
         if (delay == null) {
             cancelAutomaticCapture()
             return
@@ -461,7 +478,7 @@ internal class ControlAreaVideoView(
                 (surfaceView.width + dp(60)) / 2, surfaceView.height)).clip
         nativeRegion.op(Rect(bounds.left + strip.left, bounds.top + strip.top,
             bounds.left + strip.right, bounds.top + strip.bottom), Region.Op.DIFFERENCE)
-        for (control in listOf(videoControls, controlsButton, progressControls, nativeFullscreenButton)) {
+        for (control in listOf(videoControls, controlsButton, progressControls)) {
             val controlBounds = Rect()
             if (control.visibility == VISIBLE && control.getGlobalVisibleRect(controlBounds)) {
                 nativeRegion.op(controlBounds, Region.Op.DIFFERENCE)
@@ -737,8 +754,8 @@ internal class ControlAreaVideoView(
         captureButton.text = AppLanguage.string(context, R.string.control_video_capture)
         releaseButton.contentDescription = AppLanguage.string(context, R.string.control_video_release)
         closeButton.contentDescription = AppLanguage.string(context, R.string.control_video_close)
-        nativeFullscreenButton.contentDescription = AppLanguage.string(context, R.string.control_video_fullscreen)
-        nativeFullscreenButton.tooltipText = nativeFullscreenButton.contentDescription
+        returnToAppButton.contentDescription = AppLanguage.string(context, R.string.control_video_return_to_app)
+        returnToAppButton.tooltipText = returnToAppButton.contentDescription
         sizingButton.setIcon(if (fillViewport) VideoGlassButton.Icon.FIT else VideoGlassButton.Icon.FILL)
         sizingButton.contentDescription = AppLanguage.string(context,
             if (fillViewport) R.string.control_video_fit else R.string.control_video_fill)
@@ -766,15 +783,14 @@ internal class ControlAreaVideoView(
         surfaceView.alpha = if (state.embedded) 1f else 0f
         emptyContent.visibility = if (state.embedded) GONE else VISIBLE
         val canShow = canShowControls()
-        nativeFullscreenButton.visibility = if (canShow && state.nativeFullscreenBounds != null) VISIBLE else GONE
+        returnToAppButton.visibility = if (canShow && state.canReturnToApp) VISIBLE else GONE
         if (!canShow) {
             controlsVisible = false
             mainHandler.removeCallbacks(hideControls)
         }
         videoControls.visibility = if (controlsVisible) VISIBLE else GONE
         progressControls.bind(state)
-        val showProgress = canShow && controlsVisible && state.hasPlaybackProgress &&
-            (state.canSeek || state.sourceIsPip)
+        val showProgress = canShow && controlsVisible && state.hasPlaybackProgress
         progressControls.visibility = if (showProgress) VISIBLE else GONE
         progressControls.setControlsActive(showProgress)
         controlsButton.visibility = if (canShow && !controlsVisible) VISIBLE else GONE
