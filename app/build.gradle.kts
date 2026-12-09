@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.lujinxin.nextep"
         minSdk = 35
         targetSdk = 36
-        versionCode = 22
-        versionName = "2.2.2"
+        versionCode = 23
+        versionName = "2.3.0 beta1"
 
     }
 
