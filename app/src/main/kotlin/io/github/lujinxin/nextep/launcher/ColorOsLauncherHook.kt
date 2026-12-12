@@ -2,6 +2,7 @@ package io.github.lujinxin.nextep.launcher
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.appwidget.AppWidgetHostView
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -24,6 +25,7 @@ object ColorOsLauncherHook {
         if (packageName == "com.android.launcher" || packageName == "com.oplus.launcher") {
             HookGuard.run("launcher_night_icon") { LauncherNightIconHook.install(module) }
             HookGuard.run("launcher_live_recents_card") { ColorOsRecentsCardHook.install(module, classLoader) }
+            HookGuard.run("launcher_recents_card_touch") { ColorOsRecentsTouchHook.install(module, classLoader) }
         }
         HookGuard.run("launcher_menu_geometry") { LauncherMenuGeometryController.install(module, classLoader) }
         HookGuard.run("launcher_shortcut_menu") {
@@ -60,10 +62,38 @@ object ColorOsLauncherHook {
                 }
         }
         if (packageName == "com.android.launcher") {
+            val iconAnchor = LauncherAnimationPolicy.iconAnchorResolver(View::class.java, classLoader::loadClass)
+            HookGuard.run("launcher_workspace_icon_prestart") {
+                val preStart = classLoader.loadClass("com.android.launcher3.BaseQuickstepLauncher")
+                    .getDeclaredMethod("preStartActivity", View::class.java, Intent::class.java)
+                check(preStart.returnType == Void.TYPE && !java.lang.reflect.Modifier.isStatic(preStart.modifiers))
+                preStart.isAccessible = true
+                module.hook(preStart).intercept(object : XposedInterface.Hooker {
+                    override fun intercept(chain: XposedInterface.Chain): Any? {
+                        val source = chain.getArg(0) as? View ?: return chain.proceed()
+                        val intent = chain.getArg(1) as? Intent ?: return chain.proceed()
+                        val target = intent.component ?: return chain.proceed()
+                        val anchor = iconAnchor(source) ?: return chain.proceed()
+                        // Both icon DOWN and click can request OplusPreStartingContent before
+                        // execStartActivity. SystemUI launches the real task with its own snapshot.
+                        // The extra fullscreen preview can still be behind it during a quick HOME.
+                        val skip = LauncherAnimationPolicy.skipIconPreStart(
+                            workspace = anchor.isAttachedToWindow &&
+                                LauncherTransformController.canUseWorkspaceAnimations(anchor.rootView),
+                            widget = source is AppWidgetHostView,
+                            action = intent.action,
+                            homePackage = anchor.context.packageName,
+                            targetPackage = target.packageName,
+                            targetClass = target.className,
+                        )
+                        return if (skip) null else chain.proceed()
+                    }
+                })
+            }
             HookGuard.run("launcher_recent_task_locks") {
                 val locks = ColorOsRecentTaskLocks(classLoader)
-                locks.installObserver(module)
                 LauncherRuntime.recentTaskLocks = locks
+                HookGuard.run("launcher_recent_task_lock_observer") { locks.installObserver(module) }
             }
             HookGuard.run("launcher_recent_task_selection") {
                 val recents = classLoader.loadClass("com.android.quickstep.views.RecentsView")
@@ -81,7 +111,7 @@ object ColorOsLauncherHook {
                     })
                 }
             }
-            ColorOsHomeReturnTargetHook.install(module, classLoader)
+            ColorOsHomeReturnTargetHook.install(module, classLoader, iconAnchor)
             HookGuard.run("launcher_workspace_home_gesture_animation") {
                 // Gesture HOME uses OplusLauncherSwipeHandlerV2Impl, not liteAppCloseAnim.
                 // Its native light-animation branch disables the floating-icon spring while
@@ -314,7 +344,9 @@ private class LauncherTouchHooker(private val fromGestureProxy: Boolean = false)
             mappedEvent.transform(inverse)
             val args = chain.args.toTypedArray()
             args[0] = mappedEvent
-            chain.proceed(args)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                ColorOsRecentsTouchHook.withScreenDown(event) { chain.proceed(args) }
+            } else chain.proceed(args)
         } finally {
             mappedEvent.recycle()
         }

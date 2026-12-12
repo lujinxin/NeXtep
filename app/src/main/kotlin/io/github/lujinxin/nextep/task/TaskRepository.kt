@@ -68,6 +68,7 @@ class TaskRepository(context: Context) {
         val token: Any?,
         val userId: Int?,
         val vendorWindowed: Boolean = false,
+        val visible: Boolean? = null,
     )
 
     private val activityManager = context.getSystemService(ActivityManager::class.java)
@@ -135,6 +136,7 @@ class TaskRepository(context: Context) {
             token = windowState.token,
             userId = TaskInfoCompat.readUserId(info),
             vendorWindowed = windowState.vendorWindowed,
+            visible = TaskInfoCompat.isVisible(info),
         )
     }
 

@@ -42,9 +42,9 @@ object LauncherRuntime {
     }
 
     private fun registerSystemUiReceiver(context: Context) {
-        if (!systemUiReceiverRegistered.compareAndSet(false, true)) return
         runCatching { recentTaskLocks?.register(context) }
             .onFailure { NeXtepLog.warn("recent_task_lock", "Unable to register native lock bridge", it) }
+        if (!systemUiReceiverRegistered.compareAndSet(false, true)) return
         try {
             context.registerReceiver(
                 systemUiControlReceiver,
@@ -76,15 +76,10 @@ object LauncherRuntime {
             ?.activityInfo
             ?.let { android.content.ComponentName(it.packageName, it.name) }
             ?: return false
-        if (component.packageName == context.packageName) return false
-
-        // Desktop search is part of the Launcher's native animation session.
-        // Re-launching it from SystemUI drops the original caller/ActivityOptions,
-        // so a cold SearchHomeActivity cannot complete its animated BACK exit.
-        // Keep that launch intact; the workspace task hooks still fit its surface.
-        if (component.packageName == "com.heytap.quicksearchbox" &&
-            component.className == "com.heytap.quicksearchbox.ui.activity.SearchHomeActivity"
-        ) return false
+        val redirect = LauncherAnimationPolicy.isRedirectTarget(
+            context.packageName, component.packageName, component.className,
+        )
+        if (!redirect) return false
 
         return runCatching {
             context.sendBroadcast(

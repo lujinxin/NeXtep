@@ -1,12 +1,85 @@
 package io.github.lujinxin.nextep.launcher
 
+import android.app.ActivityManager
+import android.content.Intent
+import android.graphics.Matrix
+import android.view.SurfaceControl
 import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 
-/** Keep workspace animation overrides out of native rotation and app-opening transitions. */
+/** Scope Launcher animation overrides to the workspace and the intended launch path. */
 internal object LauncherAnimationPolicy {
+    // ColorOS passes an unattached BigFolderItemIcon to both preStartActivity and
+    // the HOME animation. Only the owning folder has the workspace window/root.
+    fun <T : Any> iconAnchorResolver(viewType: Class<T>, load: (String) -> Class<*>): (T) -> T? {
+        val owner = runCatching {
+            load("com.android.launcher3.folder.big.BigFolderItemIcon")
+                .getMethod("getParentFolderIcon").apply {
+                    check(!Modifier.isStatic(modifiers) && viewType.isAssignableFrom(returnType))
+                    isAccessible = true
+                }
+        }.getOrNull()
+        return { source ->
+            if (owner == null || !owner.declaringClass.isInstance(source)) source
+            else runCatching { viewType.cast(owner.invoke(source)) }.getOrNull()
+        }
+    }
+
+    // Desktop search needs the original caller and ActivityOptions to animate BACK
+    // after a cold start. Keep the preview and the actual redirect decision in sync.
+    fun isRedirectTarget(homePackage: String, targetPackage: String, targetClass: String): Boolean =
+        targetPackage != homePackage && !(targetPackage == "com.heytap.quicksearchbox" &&
+            targetClass == "com.heytap.quicksearchbox.ui.activity.SearchHomeActivity")
+
+    fun skipIconPreStart(
+        workspace: Boolean,
+        widget: Boolean,
+        action: String?,
+        homePackage: String,
+        targetPackage: String,
+        targetClass: String,
+    ): Boolean = workspace && !widget && action == Intent.ACTION_MAIN &&
+        isRedirectTarget(homePackage, targetPackage, targetClass)
+
+    enum class HomeIconFactory(vararg classNames: String) {
+        // Launcher 17.5.4 and 17.6.3, respectively. An obfuscated name can
+        // identify an unrelated class on a different Launcher build.
+        SURFACE("hi7", "ij7"),
+        FLOATING_VIEW("ys5", "pu5");
+
+        private val candidates = classNames
+
+        fun resolve(factoryType: Class<*>, loadClass: (String) -> Class<*>): Class<*>? =
+            candidates.firstNotNullOfOrNull { name ->
+                val candidate = try {
+                    loadClass(name)
+                } catch (_: ClassNotFoundException) {
+                    return@firstNotNullOfOrNull null
+                }
+                candidate.takeIf { it != factoryType && factoryType.isAssignableFrom(it) }
+            }
+    }
+
     private data class TargetFields(val mode: Field, val activityType: Field, val rotationChange: Field)
     private val targetFields = ConcurrentHashMap<Class<*>, TargetFields>()
+
+    fun findRecentsSurfaceBuild(simulator: Class<*>, paramsType: Class<*>): Method? =
+        simulator.declaredMethods.singleOrNull { method ->
+            val args = method.parameterTypes
+            method.returnType == Void.TYPE && !Modifier.isStatic(method.modifiers) &&
+                args.size == 3 && args[2] == paramsType &&
+                args[0].declaredFields.count { it.type == SurfaceControl::class.java } == 1 &&
+                args[1].declaredFields.count { it.type == ActivityManager.RunningTaskInfo::class.java } == 1 &&
+                findSurfaceMatrixSetter(args[0]) != null
+        }
+
+    fun findSurfaceMatrixSetter(properties: Class<*>): Method? =
+        properties.declaredMethods.singleOrNull { method ->
+            !Modifier.isStatic(method.modifiers) && method.returnType == properties &&
+                method.parameterTypes.contentEquals(arrayOf(Matrix::class.java))
+        }
 
     fun matchesViewport(
         recordedRotation: Int,

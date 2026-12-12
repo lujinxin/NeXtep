@@ -102,12 +102,18 @@ internal object UpdateSection {
 
     internal fun openBrowser(activity: AppCompatActivity, address: String) {
         try {
-            // A browser selector avoids handing GitHub links to the GitHub app.
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.requireHttps(address))).apply {
-                addCategory(Intent.CATEGORY_BROWSABLE)
-                selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.requireHttps(address)))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            val browserIntent = Intent(intent).apply {
+                // Resolve against a generic HTTPS URL so site-specific app links don't take precedence.
+                selector = Intent(Intent.ACTION_VIEW, Uri.parse("https:"))
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
             }
-            activity.startActivity(intent)
+            try {
+                activity.startActivity(browserIntent)
+            } catch (_: ActivityNotFoundException) {
+                activity.startActivity(intent)
+            }
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(activity, activity.getString(R.string.browser_unavailable), Toast.LENGTH_LONG).show()
         } catch (_: Exception) {

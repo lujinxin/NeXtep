@@ -17,6 +17,7 @@ import android.media.session.PlaybackState
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
+import android.os.IInterface
 import android.os.Looper
 import android.os.Parcel
 import android.os.SystemClock
@@ -69,8 +70,14 @@ internal object ControlAreaVideoController {
     )
 
     private data class Embedded(val source: Source, val dock: SurfaceControl, val fallbackParent: SurfaceControl,
+        val resize: BilibiliResizeLink?,
         val chrome: NativeVideoWindowControls.ChromeLease = NativeVideoWindowControls.ChromeLease())
-    private data class NativePlayback(val source: Source, val controls: NativeVideoWindowControls.Controls)
+    private data class NativePlayback(
+        val source: Source,
+        val controls: NativeVideoWindowControls.Controls,
+        val chrome: NativeVideoWindowControls.ChromeLease,
+        val canReturnToApp: Boolean,
+    )
     // A generic toggle label does not report the current playback state.
     private data class PipPlayback(val action: RemoteAction, val playing: Boolean?)
     private data class NativeProbe(val session: IBinder, val source: Source, val client: Any,
@@ -297,7 +304,10 @@ internal object ControlAreaVideoController {
                         val parent = nativeParent(source.surfaceOwner)?.takeIf { it.isValid }
                         if (parent == null) reason = ControlAreaVideoContract.REASON_NOT_READY else {
                             val dock = newDock(checkNotNull(currentHost.surface))
-                            embedded = Embedded(source, dock, parent)
+                            embedded = Embedded(source, dock, parent, resizeLink(source))
+                            if (!source.task && source.packageName == NativeVideoWindowControls.BILIBILI_PACKAGE) {
+                                handler.post { probeNativePlayback() }
+                            }
                         }
                     }
                 }
@@ -329,6 +339,7 @@ internal object ControlAreaVideoController {
                     }
                 } else {
                     applyDock(currentEmbedded, currentHost, transaction)
+                    currentEmbedded.resize?.update(currentHost.width, currentHost.height, currentHost.fillViewport)
                 }
             }
             val nativePip = candidates.firstOrNull { it.pip && !ownsTask(it.container) }
@@ -366,7 +377,7 @@ internal object ControlAreaVideoController {
                 mediaId = playback?.mediaId,
                 nativeCloseBounds = selected?.let(::nativeControlsFor)?.replacedClose,
                 canReturnToApp = selected != null &&
-                    (selected.pip || nativeControlsFor(selected)?.fullscreen != null),
+                    (selected.pip || nativePlaybackFor(selected)?.canReturnToApp == true),
                 floatingPipBounds = nativePip?.bounds?.let(::Rect),
                 floatingPipLayer = nativePip?.let { nativeLayers.pinnedMotionLayer(it.container) },
                 sourceIsPip = selected?.pip == true,
@@ -532,20 +543,31 @@ internal object ControlAreaVideoController {
             }
             return
         }
-        if (source.task || nativeControlsFor(source)?.fullscreen == null) return
+        if (source.task) return
+        val chrome = nativePlaybackFor(source)?.takeIf { it.canReturnToApp }?.chrome ?: return
         val client = ControlVideoReflect.field(source.container, "mClient") ?: return
         // Keep the dock attached while the owner opens its player and removes the
         // float. Restoring first would briefly expose a separate floating window.
-        NativeVideoWindowControls.request(NativeVideoWindowControls.Action.FULLSCREEN,
-            isCurrent = { isCurrentSource(session, source) },
-            execute = { name, parameters, output ->
-                ControlVideoReflect.callRequired(client, "executeCommand", name, parameters, output)
-            },
-            onFinished = { result ->
-                result.onFailure { NeXtepLog.warn("control_video", "Native fullscreen action was not confirmed", it) }
-                handler.post { withWindowLock { lastState = null; requestTraversal() } }
-            },
-        )
+        fun requestReturn(allowRetry: Boolean) {
+            NativeVideoWindowControls.request(NativeVideoWindowControls.Action.FULLSCREEN,
+                isCurrent = { isCurrentSource(session, source, chrome) },
+                execute = { name, parameters, output ->
+                    ControlVideoReflect.callRequired(client, "executeCommand", name, parameters, output)
+                },
+                onFinished = { result ->
+                    // Only repeat discovery. Even an unconfirmed performClick may have succeeded.
+                    if (allowRetry && result.exceptionOrNull() is NativeVideoWindowControls.NotInvokedException) {
+                        handler.postDelayed({
+                            if (isCurrentSource(session, source, chrome)) requestReturn(allowRetry = false)
+                        }, 200L)
+                    } else {
+                        result.onFailure { NeXtepLog.warn("control_video", "Native fullscreen action was not confirmed", it) }
+                        handler.post { withWindowLock { lastState = null; requestTraversal() } }
+                    }
+                },
+            )
+        }
+        requestReturn(allowRetry = source.packageName == NativeVideoWindowControls.BILIBILI_PACKAGE)
     }
 
     private fun closeNativeSource(session: IBinder, source: Source) {
@@ -722,14 +744,19 @@ internal object ControlAreaVideoController {
         return matching.filter { it.state.state == PlaybackState.STATE_PAUSED }.singleOrNull()
     }
 
-    private fun isCurrentSource(session: IBinder, source: Source): Boolean = withWindowLock {
+    private fun isCurrentSource(session: IBinder, source: Source,
+        chrome: NativeVideoWindowControls.ChromeLease? = null): Boolean = withWindowLock {
         host?.session == session && host?.active == true && embedded?.source?.container === source.container &&
+            (chrome == null || embedded?.chrome === chrome) &&
             sameSurface(source.surface, embedded?.source?.surface)
     } == true
 
-    private fun nativeControlsFor(source: Source): NativeVideoWindowControls.Controls? = nativePlayback?.takeIf {
+    private fun nativePlaybackFor(source: Source): NativePlayback? = nativePlayback?.takeIf {
         it.source.container === source.container && sameSurface(it.source.surface, source.surface)
-    }?.controls
+    }
+
+    private fun nativeControlsFor(source: Source): NativeVideoWindowControls.Controls? =
+        nativePlaybackFor(source)?.controls
 
     private fun hasNativePlayback(source: Source): Boolean = nativeControlsFor(source)?.playbackToggle != null
 
@@ -738,35 +765,52 @@ internal object ControlAreaVideoController {
         val request = withWindowLock {
             val current = embedded ?: return@withWindowLock null
             val source = current.source
-            val session = host?.session ?: return@withWindowLock null
+            val activeHost = host?.takeIf { it.active } ?: return@withWindowLock null
             if (source.task || nativePlaybackProbePending) return@withWindowLock null
-            val cached = nativePlayback?.takeIf {
-                it.source.container === source.container && sameSurface(it.source.surface, source.surface)
-            }
+            val cached = nativePlaybackFor(source)
+            val awaitingReturn = source.packageName == NativeVideoWindowControls.BILIBILI_PACKAGE &&
+                cached?.canReturnToApp == false && activeHost.controlsVisible
+            val cacheMs = if (awaitingReturn) 200L else 10_000L
             if (!force && cached != null && cached.source.bounds == source.bounds &&
-                SystemClock.uptimeMillis() - nativePlaybackCheckedAt < 10_000L) {
+                SystemClock.uptimeMillis() - nativePlaybackCheckedAt < cacheMs) {
                 return@withWindowLock null
             }
             val client = ControlVideoReflect.field(source.container, "mClient") ?: return@withWindowLock null
             nativePlaybackProbePending = true
-            NativeProbe(session, source, client, current.chrome)
+            NativeProbe(activeHost.session, source, client, current.chrome)
         } ?: return
         val (session, source, client, chrome) = request
         NativeVideoWindowControls.inspect(
-            isCurrent = { isCurrentSource(session, source) },
+            isCurrent = { isCurrentSource(session, source, chrome) },
             execute = { name, parameters, output ->
                 ControlVideoReflect.callRequired(client, "executeCommand", name, parameters, output)
             },
             chrome = chrome,
             onFinished = { result -> handler.post {
-                withWindowLock {
+                withWindowLock<Unit> {
                     nativePlaybackProbePending = false
-                    if (isCurrentSource(session, source)) {
-                        nativePlayback = NativePlayback(source, result.getOrNull()
-                            ?: nativeControlsFor(source) ?: NativeVideoWindowControls.Controls())
+                    if (isCurrentSource(session, source, chrome)) {
+                        val previous = nativePlaybackFor(source)
+                        val controls = result.getOrNull() ?: previous?.controls ?: NativeVideoWindowControls.Controls()
+                        val available = controls.canReturnToApp(source.packageName, previous?.canReturnToApp == true)
+                        val playback = NativePlayback(source, controls, chrome, available)
+                        nativePlayback = playback
                         nativePlaybackCheckedAt = SystemClock.uptimeMillis()
                         lastState = null
                         requestTraversal()
+                        // The first dump can precede layout. Give the visible toolbar one
+                        // quick recheck, then let the normal media poll handle later changes.
+                        if (!available && (force || previous == null) &&
+                            source.packageName == NativeVideoWindowControls.BILIBILI_PACKAGE) {
+                            handler.postDelayed({
+                                if (nativePlayback === playback && isCurrentSource(session, source, chrome)) {
+                                    probeNativePlayback()
+                                }
+                            }, 200L)
+                        }
+                    } else if (embedded != null && embedded?.chrome !== chrome) {
+                        // A replacement capture may have been waiting for this probe to finish.
+                        handler.post { probeNativePlayback() }
                     }
                 }
             } },
@@ -819,6 +863,16 @@ internal object ControlAreaVideoController {
         if (active) handler.post(mediaRefresh)
         if (controlsVisible && previous?.controlsVisible != true) handler.post { probeNativePlayback(force = true) }
         if (!active) publish(ControlAreaVideoState(session = session, releaseToken = releaseToken))
+    }
+
+    private fun resizeLink(source: Source): BilibiliResizeLink? {
+        if (source.task || source.secure || source.packageName != NativeVideoWindowControls.BILIBILI_PACKAGE) return null
+        val system = context ?: return null
+        val uid = source.ownerUid ?: return null
+        return runCatching {
+            val client = ControlVideoReflect.field(source.container, "mClient") as? IInterface ?: return null
+            BilibiliResizeLink(system, handler, uid, client.asBinder())
+        }.getOrNull()
     }
 
     private fun applyDock(current: Embedded, target: Host, transaction: SurfaceControl.Transaction) {
@@ -885,6 +939,7 @@ internal object ControlAreaVideoController {
         current?.source?.let { source ->
             source.pipChrome?.takeIf { it.isValid }?.let { transaction.setVisibility(it, visible(source.container)) }
         }
+        current?.resize?.close()
         current?.chrome?.close()
         embedded = null
         floatingPip = null
@@ -1020,7 +1075,7 @@ internal object ControlAreaVideoController {
         // These apps do not necessarily publish a MediaSession/category for every video.
         // Package IDs: app.mi.com/details?id=tv.danmaku.bili and
         // sj.qq.com/appdetail/com.phoenix.read (official store listings).
-        if (packageName in setOf("tv.danmaku.bili", "com.phoenix.read") ||
+        if (packageName in setOf(NativeVideoWindowControls.BILIBILI_PACKAGE, "com.phoenix.read") ||
             packageName in mediaPackages || videoPackages[packageName] == true) return true
         if (!videoPackages.containsKey(packageName) && packageQueries.add(packageName)) handler.post {
             videoPackages[packageName] = runCatching {

@@ -4,40 +4,80 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
-import java.lang.reflect.Method
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.xposed.HookGuard
+import java.lang.ref.WeakReference
+import java.lang.reflect.Method
+import java.util.Collections
+import java.util.WeakHashMap
 
 /** Convert ColorOS return-to-launcher targets to the visible workspace coordinates. */
 internal object ColorOsHomeReturnTargetHook {
+    private val mappedHomeFactories = Collections.synchronizedMap(WeakHashMap<Any, LauncherHomeIconTransform>())
+
     private class IconTarget(val view: View, val anchor: View) {
         var bounds: RectF? = null
     }
 
-    fun install(module: XposedModule, classLoader: ClassLoader) {
-        val folderOwner = runCatching {
-            classLoader.loadClass("com.android.launcher3.folder.big.BigFolderItemIcon")
-                .getMethod("getParentFolderIcon")
-        }.getOrNull()
-        HookGuard.run("launcher_workspace_swipe_home_target") { installSwipeHome(module, classLoader, folderOwner) }
-        HookGuard.run("launcher_workspace_app_close_target") { installAppClose(module, classLoader, folderOwner) }
+    private class FloatingIconTarget(anchor: View, val launcherBounds: RectF) {
+        val anchor = WeakReference(anchor)
+        val displayBounds = RectF()
     }
 
-    private fun installSwipeHome(module: XposedModule, classLoader: ClassLoader, folderOwner: Method?) {
-        // OplusLauncher 17.5.4 uses an obfuscated HOME factory. Verify it against
-        // the named runner before installing a hook for this variant.
-        val factory = try {
-            classLoader.loadClass("hi7")
-        } catch (_: ClassNotFoundException) {
-            return
+    fun install(module: XposedModule, classLoader: ClassLoader, iconAnchor: (View) -> View?) {
+        HookGuard.run("launcher_workspace_swipe_home_target") { installSwipeHome(module, classLoader, iconAnchor) }
+        HookGuard.run("launcher_workspace_floating_home_target") {
+            installFloatingIconSwipeHome(module, classLoader, iconAnchor)
         }
-        val runnerParams = classLoader.loadClass(
-            "com.android.launcher3.anim.engine.factory.SwipeToHomeAnimRunner\$Params",
+        HookGuard.run("launcher_workspace_app_close_target") { installAppClose(module, classLoader, iconAnchor) }
+        HookGuard.run("launcher_workspace_swipe_home_start") { installSwipeHomeStart(module, classLoader) }
+    }
+
+    private fun installSwipeHomeStart(module: XposedModule, loader: ClassLoader) {
+        val params = loader.loadClass("com.android.launcher3.anim.engine.factory.SwipeToHomeAnimRunner\$Params")
+        val callbacks = params.getDeclaredMethod("getCallbacks").returnType
+        val signature = arrayOf(
+            RectF::class.java, Matrix::class.java, Matrix::class.java, Float::class.javaPrimitiveType!!,
+            params.getDeclaredMethod("getTransformParams").returnType,
+            params.getDeclaredMethod("getTaskViewSimulator").returnType,
+            params.getDeclaredMethod("getHomeAnimationFactory").returnType,
         )
-        val factoryType = runnerParams.getDeclaredMethod("getHomeAnimationFactory").returnType
-        if (!factoryType.isAssignableFrom(factory)) return
+        val start = callbacks.declaredFields.map { it.type }.distinct()
+            .filter { it.name.startsWith("com.oplus.quickstep.gesture.") }
+            .flatMap { it.declaredMethods.asList() }.single {
+                it.returnType == Boolean::class.javaPrimitiveType && it.parameterTypes.contentEquals(signature)
+            }
+        val creator = loader.loadClass("com.android.launcher3.anim.engine.creator.SwipeToHomeAnimCreator\$Companion")
+        creator.declaredMethods.filter {
+            it.name.startsWith("buildSpringAnimation") && it.parameterTypes.firstOrNull() == params
+        }.forEach { module.deoptimize(it) }
+        module.hook(start).intercept(object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val result = chain.proceed()
+                val factory = chain.getArg(6) ?: return result
+                val transform = mappedHomeFactories.remove(factory) ?: return result
+                val bounds = chain.getArg(0) as? RectF ?: return result
+                // The simulator retains its native matrix for gesture math. Its output rect
+                // becomes the fresh HOME spring's start, beside our display-space icon end.
+                // A connected spring already starts at the preceding on-screen frame.
+                // The return flag describes Recents visibility. Both branches fill the rect.
+                if (!bounds.isEmpty && LauncherTransformController.canUseWorkspaceAnimations() &&
+                    (chain.getArg(1) as? Matrix)?.isIdentity == true
+                ) {
+                    bounds.set(transform.toDisplayX(bounds.left), transform.toDisplayY(bounds.top),
+                        transform.toDisplayX(bounds.right), transform.toDisplayY(bounds.bottom))
+                }
+                return result
+            }
+        })
+    }
+
+    private fun installSwipeHome(module: XposedModule, classLoader: ClassLoader, iconAnchor: (View) -> View?) {
+        val factory = resolveHomeFactory(
+            classLoader, LauncherAnimationPolicy.HomeIconFactory.SURFACE, "launcher_workspace_swipe_home_target",
+        ) ?: return
 
         val targetBounds = factory.getDeclaredMethod("m").apply {
             if (returnType != RectF::class.java) return
@@ -56,15 +96,134 @@ internal object ColorOsHomeReturnTargetHook {
 
                 return runCatching {
                     val source = targetView.invoke(chain.thisObject) as? View ?: return@runCatching null
-                    val anchor = iconAnchor(source, folderOwner) ?: return@runCatching null
-                    toDisplayBounds(anchor, bounds, dragLayerType)
+                    val anchor = iconAnchor(source) ?: return@runCatching null
+                    toDisplayBounds(anchor, bounds, dragLayerType, chain.thisObject)
                 }.getOrNull() ?: bounds
             }
         })
-        NeXtepLog.info("launcher_workspace_swipe_home_target", "Native HOME spring target hook installed")
+        NeXtepLog.info("launcher_workspace_swipe_home_target", "HOME spring target hook installed: ${factory.name}")
     }
 
-    private fun installAppClose(module: XposedModule, classLoader: ClassLoader, folderOwner: Method?) {
+    private fun installFloatingIconSwipeHome(module: XposedModule, classLoader: ClassLoader, iconAnchor: (View) -> View?) {
+        // The view-backed factory shares its bounds with FloatingIconView,
+        // which refreshes the layout bounds in onGlobalLayout.
+        val factory = resolveHomeFactory(
+            classLoader, LauncherAnimationPolicy.HomeIconFactory.FLOATING_VIEW, "launcher_workspace_floating_home_target",
+        ) ?: return
+        val dragLayerType = classLoader.loadClass("com.android.launcher3.views.BaseDragLayer")
+        val targetBounds = factory.getDeclaredMethod("m").apply {
+            if (returnType != RectF::class.java) return
+            isAccessible = true
+        }
+        val targetView = factory.getDeclaredMethod("O").apply {
+            if (returnType != View::class.java) return
+            isAccessible = true
+        }
+        val connectSpring = factory.declaredMethods.single {
+            it.name == "G" && it.parameterCount == 1 && it.returnType == Void.TYPE
+        }.apply { isAccessible = true }
+        val spring = connectSpring.parameterTypes.single()
+        val updateFloatingIcon = factory.getDeclaredMethod(
+            "M", RectF::class.java, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        val updateSpringTarget = spring.getDeclaredMethod("k").apply { isAccessible = true }
+        val springBounds = spring.superclass?.getDeclaredField("e")?.apply {
+            if (type != RectF::class.java) return
+            isAccessible = true
+        } ?: return
+        check(updateFloatingIcon.returnType == Void.TYPE && updateSpringTarget.returnType == Void.TYPE) {
+            "Unexpected floating HOME animation signature on ${factory.name}"
+        }
+
+        val factoryTargets = Collections.synchronizedMap(WeakHashMap<Any, FloatingIconTarget>())
+        val springTargets = Collections.synchronizedMap(WeakHashMap<Any, FloatingIconTarget>())
+
+        module.hook(connectSpring).intercept(object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val factoryInstance = chain.thisObject ?: return chain.proceed()
+                val springInstance = chain.getArg(0) ?: return chain.proceed()
+                val target = factoryTargets[factoryInstance]
+                // The native constructor retains the endpoint rectangle by reference.
+                // Bind only springs that actually received our display-space rectangle.
+                val endpoint = runCatching { springBounds.get(springInstance) }.getOrNull()
+                if (target != null && endpoint === target.displayBounds) {
+                    springTargets[springInstance] = target
+                } else {
+                    springTargets.remove(springInstance)
+                }
+                return chain.proceed()
+            }
+        })
+        module.hook(updateSpringTarget).intercept(object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val springInstance = chain.thisObject ?: return chain.proceed()
+                val target = springTargets[springInstance] ?: return chain.proceed()
+                val anchor = target.anchor.get() ?: return chain.proceed()
+                // The layout callback updates the original rectangle before notifying the spring.
+                runCatching { toDisplayBounds(anchor, target.launcherBounds, dragLayerType) }
+                    .getOrNull()?.let { target.displayBounds.set(it) }
+                return chain.proceed()
+            }
+        })
+        module.hook(updateFloatingIcon).intercept(object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val factoryInstance = chain.thisObject ?: return chain.proceed()
+                val anchor = factoryTargets[factoryInstance]?.anchor?.get() ?: return chain.proceed()
+                val frame = chain.getArg(0) as? RectF ?: return chain.proceed()
+                // The surface spring runs in display space, while this floating View is
+                // drawn inside the already transformed Launcher window.
+                val localFrame = runCatching {
+                    val transform = iconTransform(anchor, dragLayerType) ?: return@runCatching null
+                    RectF(
+                        transform.toLauncherX(frame.left), transform.toLauncherY(frame.top),
+                        transform.toLauncherX(frame.right), transform.toLauncherY(frame.bottom),
+                    )
+                }.getOrNull() ?: return chain.proceed()
+                val args = chain.args.toTypedArray()
+                args[0] = localFrame
+                return chain.proceed(args)
+            }
+        })
+        module.hook(targetBounds).intercept(object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val bounds = chain.proceed() as? RectF ?: return null
+                val factoryInstance = chain.thisObject ?: return bounds
+                val target = runCatching {
+                    val view = targetView.invoke(factoryInstance) as? View ?: return@runCatching null
+                    val anchor = iconAnchor(view) ?: return@runCatching null
+                    val displayBounds = toDisplayBounds(anchor, bounds, dragLayerType, factoryInstance)
+                        ?: return@runCatching null
+                    val binding = factoryTargets[factoryInstance]?.takeIf {
+                        it.anchor.get() === anchor && it.launcherBounds === bounds
+                    } ?: FloatingIconTarget(anchor, bounds)
+                    binding.displayBounds.set(displayBounds)
+                    binding
+                }.getOrNull()
+                if (target == null) {
+                    factoryTargets.remove(factoryInstance)
+                    return bounds
+                }
+                factoryTargets[factoryInstance] = target
+                return target.displayBounds
+            }
+        })
+        NeXtepLog.info("launcher_workspace_floating_home_target", "Floating icon HOME target hooks installed: ${factory.name}")
+    }
+
+    private fun resolveHomeFactory(
+        classLoader: ClassLoader,
+        kind: LauncherAnimationPolicy.HomeIconFactory,
+        feature: String,
+    ): Class<*>? {
+        val factoryType = classLoader.loadClass(
+            "com.android.launcher3.anim.engine.factory.SwipeToHomeAnimRunner\$Params",
+        ).getDeclaredMethod("getHomeAnimationFactory").returnType
+        return kind.resolve(factoryType, classLoader::loadClass).also { factory ->
+            if (factory == null) NeXtepLog.warn(feature, "No compatible HOME icon factory for ${factoryType.name}")
+        }
+    }
+
+    private fun installAppClose(module: XposedModule, classLoader: ClassLoader, iconAnchor: (View) -> View?) {
         val helper = try {
             classLoader.loadClass("com.android.launcher3.anim.OplusLauncherAppTransitionHelper")
         } catch (_: ClassNotFoundException) {
@@ -121,7 +280,7 @@ internal object ColorOsHomeReturnTargetHook {
             module.hook(method).intercept(object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val source = chain.getArg(viewIndex) as? View ?: return chain.proceed()
-                    val anchor = iconAnchor(source, folderOwner) ?: return chain.proceed()
+                    val anchor = iconAnchor(source) ?: return chain.proceed()
                     if ((previewsOnly && anchor === source) ||
                         !LauncherTransformController.canUseWorkspaceAnimations(anchor.rootView)
                     ) return chain.proceed()
@@ -144,21 +303,27 @@ internal object ColorOsHomeReturnTargetHook {
         NeXtepLog.info("launcher_workspace_app_close_target", "Native icon target hooks installed")
     }
 
-    // A large-folder preview item can be a detached proxy. ColorOS resolves
-    // its indexed slot against the attached folder when computing native bounds.
-    private fun iconAnchor(source: View, folderOwner: Method?): View? {
-        if (folderOwner == null || !folderOwner.declaringClass.isInstance(source)) return source
-        return runCatching { folderOwner.invoke(source) as? View }.getOrNull()
-    }
-
     private fun updateIconTarget(source: View, bounds: RectF, dragLayerType: Class<*>) {
         runCatching { toDisplayBounds(source, bounds, dragLayerType) }
             .getOrNull()?.let { bounds.set(it) }
     }
 
-    private fun toDisplayBounds(source: View, bounds: RectF, dragLayerType: Class<*>): RectF? {
+    private fun toDisplayBounds(
+        source: View, bounds: RectF, dragLayerType: Class<*>, swipeFactory: Any? = null,
+    ): RectF? {
+        if (bounds.isEmpty) return null
+        val transform = iconTransform(source, dragLayerType) ?: return null
+        return RectF(
+            transform.toDisplayX(bounds.left), transform.toDisplayY(bounds.top),
+            transform.toDisplayX(bounds.right), transform.toDisplayY(bounds.bottom),
+        ).takeUnless { it.isEmpty }?.also {
+            if (swipeFactory != null) mappedHomeFactories[swipeFactory] = transform
+        }
+    }
+
+    private fun iconTransform(source: View, dragLayerType: Class<*>): LauncherHomeIconTransform? {
         val decor = source.rootView
-        if (bounds.isEmpty || !source.isAttachedToWindow ||
+        if (!source.isAttachedToWindow ||
             !LauncherTransformController.canUseWorkspaceAnimations(decor)
         ) return null
 
@@ -171,10 +336,12 @@ internal object ColorOsHomeReturnTargetHook {
             ancestor = ancestor.parent
         }
         var layer = dragLayer ?: return null
-        val target = RectF(bounds)
+        var offsetX = 0f
+        var offsetY = 0f
         while (layer !== decor) {
             val parent = layer.parent as? View ?: return null
-            target.offset((layer.left - parent.scrollX).toFloat(), (layer.top - parent.scrollY).toFloat())
+            offsetX += layer.left - parent.scrollX
+            offsetY += layer.top - parent.scrollY
             layer = parent
         }
         // The drag layer itself is scaled around a pivot during return. Sampling
@@ -182,6 +349,13 @@ internal object ColorOsHomeReturnTargetHook {
         // endpoint. Only the workspace transform on the decor survives the handoff.
         val toDisplay = Matrix()
         decor.transformMatrixToGlobal(toDisplay)
-        return target.takeIf { toDisplay.mapRect(it) && !it.isEmpty }
+        toDisplay.preTranslate(offsetX, offsetY)
+        val values = FloatArray(9)
+        toDisplay.getValues(values)
+        if (!toDisplay.isAffine || values[Matrix.MSKEW_X] != 0f || values[Matrix.MSKEW_Y] != 0f) return null
+        return LauncherHomeIconTransform(
+            values[Matrix.MSCALE_X], values[Matrix.MSCALE_Y],
+            values[Matrix.MTRANS_X], values[Matrix.MTRANS_Y],
+        ).takeIf { it.isValid }
     }
 }

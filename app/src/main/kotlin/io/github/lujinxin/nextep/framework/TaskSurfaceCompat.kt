@@ -74,6 +74,14 @@ object TaskSurfaceCompat {
         if (parent !== task) writeFrame(start, task, SurfaceFrame(1f, 1f, 0f, 0f))
         if (parent != null) writeFrame(start, parent, workspaceFrame(geometry))
         remoteCardOwners[taskId] = owner
+        // Task appearance may precede transition readiness on a cold launch. Retire
+        // any pending local entry zoom so it cannot resume after the remote spring.
+        activePresentations[taskId]?.takeUnless { it.restoring }?.let { presentation ->
+            presentationAnimators.remove(taskId)?.let { animator ->
+                animationHandler.post { animator.cancel() }
+            }
+            presentation.frame = workspaceFrame(geometry)
+        }
     }
 
     @Synchronized
@@ -85,6 +93,7 @@ object TaskSurfaceCompat {
         val frame = if (geometry != null && (opening || ownsMainTask(taskId))) {
             workspaceFrame(geometry)
         } else SurfaceFrame(1f, 1f, 0f, 0f)
+        if (geometry != null && ownsMainTask(taskId)) activePresentations[taskId]?.frame = frame
         writeFrame(finish, task, frame)
     }
 
@@ -572,6 +581,7 @@ object TaskSurfaceCompat {
             WorkspaceTransitionSpec.interpolator
         } else DecelerateInterpolator(1.6f)
         animator.addUpdateListener { valueAnimator ->
+            if (presentationAnimators[taskId] !== animator) return@addUpdateListener
             if (activePresentations[taskId] !== to) {
                 cancelPresentationAnimation(taskId)
                 return@addUpdateListener
