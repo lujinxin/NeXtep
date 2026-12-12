@@ -75,6 +75,9 @@ object TaskInfoCompat {
         methodNames = listOf("getUserId"),
     )
 
+    fun activityType(info: ActivityManager.RunningTaskInfo): Int? =
+        readInt(info, emptyList(), listOf("getActivityType"))
+
     fun isVisible(info: ActivityManager.RunningTaskInfo): Boolean? =
         readMember(info, listOf("isVisible"), listOf("isVisible")) as? Boolean
 

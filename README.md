@@ -44,7 +44,7 @@ The project primarily targets **OnePlus PLK110**, previously verified on **Andro
 
 - **Stock launcher:** keeps the ColorOS launcher without registering a replacement HOME app, with adaptations for launcher shortcut menus, desktop search, and the assistant panel.
 - **One main window and three live slots:** keep several app tasks visible together and move whole tasks between the main window and slots.
-- **Left and right layouts:** switch the slot sidebar using the layout buttons in the control area.
+- **Left and right layouts** — Tap either half of the translucent switch to move the sidebar. The slider shows the selected side, and the exit arrow follows it. Both layout buttons, Settings and Exit respond to a press with a slight change in size.
 - **Portrait and both landscape orientations:** keep the control area and three slots in their layout relative to the phone while the main app follows system rotation. The embedded video can follow the screen direction independently, without moving the control area or rebuilding the slot layout.
 - **Navigation-button adaptation:** optionally fit the main window and slots around the system navigation bar. Enable it for three-button navigation and disable it for gesture navigation; after changing the system navigation mode, toggle the option again.
 - **Task retention:** restore eligible slot tasks that remain in the system when closing and reopening the workspace. Locking pauses slot output; unlocking restores the workspace with its tasks.
@@ -70,7 +70,7 @@ The optional **Minimize the main-window app when switching from the top bar** se
 ### Recent tasks
 
 - Swipe right from **Controls** to open **Tasks**. Tap a card to restore it in the main window, or long-press and drag it into a slot.
-- Swipe up on a card to close it. Swipe down to toggle its ColorOS background lock.
+- Swipe up on a card to close the app or down to toggle its ColorOS background lock. A lock icon marks apps that will stay open when you clear recent tasks.
 - Swipe left with two fingers on the **Tasks** page to return to **Controls**.
 - Swipe up with two fingers to clear background tasks. Locked tasks and apps in use in the workspace are preserved.
 
@@ -80,7 +80,7 @@ Drag text, images, or files from the main app onto an occupied slot to open the 
 
 ### App strip and cloned apps
 
-- **App search:** tap the fixed magnifying glass to find launchable apps by name or package name. The search button can be hidden in **Settings → App strip**.
+- **App search** — Tap the magnifying glass to expand the search field and bring up the keyboard. As the field opens, icons shift and app names fade in. Search by app name or package name. Tap the close button to collapse the field. Hide the shortcut in **Settings → App strip**.
 - **Automatic ordering:** arrange app shortcuts by recent usage; this is the default mode.
 - **Manual ordering:** choose up to **36 apps**, remove shortcuts, and long-press selected entries to reorder them.
 - **System app clones:** show cloned apps in the app strip and manual selection list, with clone labels to distinguish them from the original apps.
@@ -115,7 +115,7 @@ Tap the embedded video to show compact glass controls. They hide automatically a
 |---------|----------|
 | Play / pause | Use the source app's media session or an available native player control. Availability depends on the player. |
 | Seek | Drag the progress slider when the player reports duration, playback position, and seek support. |
-| Return to playback in app | Open the original player through its native return action or expand system PiP. The button appears when a supported action is available. |
+| Return to playback in app | Return to the original player or expand system PiP. For supported Bilibili mini-players, this reopens the current video or live room. The button appears when the player provides a return action. |
 | Show full picture / Fill area | Default to uniform scaling with the complete picture centered in both axes. Choose fill explicitly to crop the edges and cover the area. |
 | Return to floating window | Restore the original native window. The return shortcut on **Controls** provides the same action. |
 | Close | Request the source player's own close action when available. |
@@ -125,6 +125,10 @@ Tap the embedded video to show compact glass controls. They hide automatically a
 - **Frosted surrounding area:** unused space shows the panel's wallpaper and frost effect. Black bars already drawn by the source player remain part of its picture; they are not detected or removed automatically.
 
 Locking the device or closing the workspace restores the native window. A manually returned window stays outside after unlocking until it is captured again.
+
+**Sharper Bilibili video (optional)**
+
+Select Bilibili (`tv.danmaku.bili`) in NeXtep's LSPosed scope and restart Bilibili. When its own mini-player is docked, NeXtep requests a larger rendering size to match the video panel. Releasing the window restores its original size. If the scope is off or the player cannot resize its video, NeXtep scales the original window as before. Your stream quality setting, system PiP and other apps are unaffected.
 
 ### Energy monitoring and resource use
 
@@ -147,7 +151,7 @@ The control area and slot backgrounds use the wallpaper, including adaptations f
 
 | Setting | Options and behavior |
 |---------|----------------------|
-| Top display content | NeXtep icon, time, date and weekday, blank, or custom text. The default is the icon; mode changes take effect immediately. |
+| Top display content | Choose the NeXtep icon (default), time, date and weekday, blank space or custom text. Two spaces separate the date and weekday. Changes take effect immediately. |
 | Clock seconds | Optional, disabled by default; the switch appears beside the time option. |
 | Custom text | The editor appears in custom-text mode. Drafts are remembered when switching modes; tap **Save text** to apply edits. |
 | Looping text | Disabled by default. Enable continuous scrolling for both short and long text; otherwise text is centered and overflow is ellipsized. Scrolling pauses while the workspace is hidden. |
@@ -162,7 +166,7 @@ The control area and slot backgrounds use the wallpaper, including adaptations f
 - **Advanced page groups:** separate **Runtime and diagnostics** from **Shell commands**, with energy monitoring, command prerequisites, copy buttons, and setup instructions in their respective sections.
 - **Languages:** follow the system or select **Simplified Chinese, Traditional Chinese, English, Japanese, or Korean** for the app and workspace.
 - **Settings shortcut:** tap the control area's gear button to open NeXtep settings while keeping workspace mode active.
-- **About:** view the installed version, check for updates, open release and source pages, and read license information and acknowledgements.
+- **About** — Check the installed version, look for updates, and view licenses and credits. Download, release and source links open in the default browser when available. Otherwise, Android chooses a compatible app.
 - **Update download:** view available release notes and open the APK download in a browser. Downloaded updates are installed manually.
 
 ## Requirements
@@ -171,7 +175,7 @@ The control area and slot backgrounds use the wallpaper, including adaptations f
 - A matching **ColorOS 16 / 17** build on an adapted device.
 - **KernelSU** or another compatible root solution.
 - **Zygisk and LSPosed** with modern libxposed API support.
-- Enable the module for all applicable packages in the bundled [scope list](app/src/main/resources/META-INF/xposed/scope.list), including SystemUI, system framework, launcher, app-clone service, and assistant panel.
+- Enable the module for the applicable system components in the bundled [scope list](app/src/main/resources/META-INF/xposed/scope.list), including SystemUI, system framework, launcher, app-clone service, and assistant panel.
 
 This module modifies **SystemUI, Launcher, and system-server behavior**. **Keep a working recovery path**, and disable the module if the device enters a boot loop or core UI becomes unstable.
 
@@ -181,7 +185,7 @@ Testing has not covered every app or edge case. Other devices and ROMs require s
 
 1. Download the APK from [GitHub Releases](https://github.com/lujinxin/NeXtep/releases), or build it using [docs/BUILDING.md](docs/BUILDING.md).
 2. Install it on the target device.
-3. Enable NeXtep in LSPosed for all applicable packages in the bundled scope list.
+3. Enable NeXtep in LSPosed for the applicable system components in the bundled scope list. The Bilibili scope is optional.
 4. Reboot the device.
 5. Open NeXtep's **Settings** page to configure the workspace and add its Control Center tile.
 

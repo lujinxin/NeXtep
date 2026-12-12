@@ -97,7 +97,12 @@ class MainTaskPresentationCoordinator(context: Context) {
             ?: error("No foreground Display 0 task")
         val homePackage = TriggerBroadcastContract.resolveHomePackage(applicationContext)
         if (foreground.component.packageName == homePackage) {
-            restoreForeground().getOrThrow()
+            // HOME can take focus while the outgoing app is still drawn. Removing
+            // its fit here exposes a fullscreen layer behind the moving thumbnail.
+            val outgoing = presentedTaskId?.let { id -> tasks.firstOrNull { it.taskId == id } }
+            if (outgoing == null || outgoing.visible != true || !isMainFullscreen(outgoing) ||
+                !TaskSurfaceCompat.ownsMainTask(outgoing.taskId)
+            ) restoreForeground().getOrThrow()
             notifyHomePresented()
             return@runCatching
         }

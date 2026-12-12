@@ -1,7 +1,9 @@
 package io.github.lujinxin.nextep.systemserver
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeVideoWindowCloseTest {
@@ -48,6 +50,48 @@ class NativeVideoWindowCloseTest {
         val hierarchy = listOf(root, control).joinToString("\n")
         assertEquals(widget, NativeVideoWindowControls.findControls(hierarchy).fullscreen)
         assertNull(NativeVideoWindowControls.findControls(hierarchy.replace("mLeft=3,480", "mLeft=1,0")).fullscreen)
+    }
+
+    @Test fun onlyTheBilibiliUgcWidgetMayUseALargerReturnTargetInACompactWindow() {
+        val root = "android.widget.FrameLayout@a getVisibility()=7,VISIBLE " +
+            "layout:getWidth()=3,396 layout:getHeight()=3,222"
+        val type = "com.bilibili.app.comm.ugc.miniplayer.common.widget.UgcMiniPlayerFullScreenWidget"
+        val control = node(1, "b", "outside_resume_detail")
+            .replace("android.widget.ImageView", type) + " mLeft=3,294 mTop=1,0"
+        fun target(button: String) = NativeVideoWindowControls.findControls("$root\n$button").fullscreen
+
+        assertEquals("$type@b", target(control))
+        assertNull(target(control.replace(type, "android.widget.ImageView")))
+        assertNull(target(control.replace("mLeft=3,294", "mLeft=1,0")))
+        assertNull(target(control.replace("isEnabled()=4,true", "isEnabled()=5,false")))
+        assertNull(target(control + "\n" + control.replace("@b ", "@c ")))
+    }
+
+    @Test fun bilibiliReturnSurvivesMissingChromeWithoutReusingAnOldClickTarget() {
+        val bili = "tv.danmaku.bili"
+        val found = NativeVideoWindowControls.Controls(fullscreen = "android.widget.ImageView@b")
+        val missing = NativeVideoWindowControls.Controls()
+        val confirmed = found.canReturnToApp(bili, previouslyAvailable = false)
+        assertTrue(confirmed)
+        assertTrue(missing.canReturnToApp(bili, previouslyAvailable = confirmed))
+        assertNull(missing.fullscreen)
+        assertFalse(missing.canReturnToApp(bili, previouslyAvailable = false))
+        assertFalse(missing.canReturnToApp("com.phoenix.read", previouslyAvailable = confirmed))
+    }
+
+    @Test fun bilibiliLiveUsesItsOwnBackButtonInACompactWindow() {
+        val liveRoot = "com.bilibili.bililive.room.roomplayer.window.view.WindowRootConstraintLayout"
+        val hierarchy = listOf(
+            "$liveRoot@a getVisibility()=7,VISIBLE layout:getWidth()=3,396 layout:getHeight()=3,222",
+            " com.bilibili.magicasakura.widgets.TintFrameLayout@b mID=13,id/video_rect mLeft=1,0 mTop=1,0",
+            node(2, "c", "iv_back") + " mLeft=3,294 mTop=1,0",
+        ).joinToString("\n")
+
+        assertEquals("android.widget.ImageView@c", NativeVideoWindowControls.findControls(hierarchy).fullscreen)
+        assertNull(NativeVideoWindowControls.findControls(
+            hierarchy.replace(liveRoot, "android.widget.FrameLayout")).fullscreen)
+        assertNull(NativeVideoWindowControls.findControls(
+            hierarchy.replace("isEnabled()=4,true", "isEnabled()=5,false")).fullscreen)
     }
 
     @Test fun geometricControlsNeverApplyToUnrecognizedWindows() {

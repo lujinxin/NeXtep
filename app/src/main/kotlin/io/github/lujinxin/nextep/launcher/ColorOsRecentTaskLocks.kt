@@ -16,31 +16,44 @@ import io.github.lujinxin.nextep.task.TaskRepository
 import io.github.lujinxin.nextep.trigger.TriggerBroadcastContract
 import io.github.lujinxin.nextep.workspace.RecentTaskLockContract as Contract
 import io.github.lujinxin.nextep.workspace.SelectedRecentTask
+import java.lang.reflect.Modifier
 
 /** Calls the same ColorOS Launcher lock manager as the native recent-task menu. */
 internal class ColorOsRecentTaskLocks(classLoader: ClassLoader) {
-    // ColorOS Launcher 17.5.4 uses these private symbols. Incompatible signatures disable the bridge.
     private val handlerType = classLoader.loadClass("com.oplus.quickstep.applock.IAppLockDataHandler")
-    private val access = classLoader.loadClass("ti7")
-    private val manager = access.getDeclaredMethod("b").apply { isAccessible = true }
-    private val data = manager.returnType.getDeclaredMethod("c").apply { isAccessible = true }
+    private val binding = checkNotNull(RecentTaskLockBinding.resolve(handlerType, classLoader::loadClass)) {
+        "No compatible ColorOS recent task lock manager"
+    }
     private val isLocking = handlerType.getMethod("isLocking", String::class.java, String::class.java)
-    private val lock = manager.returnType.getDeclaredMethod(
-        "l", String::class.java, Int::class.javaPrimitiveType, Intent::class.java, Boolean::class.javaPrimitiveType,
-    ).apply { isAccessible = true }
-    private val unlock = manager.returnType.getDeclaredMethod(
-        "p", Int::class.javaPrimitiveType, String::class.java, Boolean::class.javaPrimitiveType,
-        Boolean::class.javaPrimitiveType,
-    ).apply { isAccessible = true }
-    private val notifyUi = access.getDeclaredMethod("d").apply { isAccessible = true }
+    // A changed toggle or refresh method must not disable read-only badge queries.
+    private val lock by lazy {
+        binding.manager.returnType.getDeclaredMethod(
+            "l", String::class.java, Int::class.javaPrimitiveType, Intent::class.java, Boolean::class.javaPrimitiveType,
+        ).apply {
+            check(!Modifier.isStatic(modifiers))
+            isAccessible = true
+        }
+    }
+    private val unlock by lazy {
+        binding.manager.returnType.getDeclaredMethod(
+            "p", Int::class.javaPrimitiveType, String::class.java, Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+        ).apply {
+            check(!Modifier.isStatic(modifiers) && returnType == Void.TYPE)
+            isAccessible = true
+        }
+    }
     private var context: Context? = null
 
     init {
-        check(data.returnType == handlerType && isLocking.returnType == Boolean::class.javaPrimitiveType)
-        check(unlock.returnType == Void.TYPE && notifyUi.returnType == Void.TYPE)
+        check(isLocking.returnType == Boolean::class.javaPrimitiveType)
     }
 
     fun installObserver(module: XposedModule) {
+        val notifyUi = binding.manager.declaringClass.getDeclaredMethod("d").apply {
+            check(Modifier.isStatic(modifiers) && returnType == Void.TYPE)
+            isAccessible = true
+        }
         module.hook(notifyUi).intercept(object : XposedInterface.Hooker {
             override fun intercept(chain: XposedInterface.Chain): Any? {
                 val result = chain.proceed()
@@ -69,8 +82,8 @@ internal class ColorOsRecentTaskLocks(classLoader: ClassLoader) {
             val targets = request.mapNotNull(Contract::decode)
             if (targets.size != request.size) return
             runCatching {
-                val nativeManager = checkNotNull(manager.invoke(null))
-                val lockData = checkNotNull(data.invoke(nativeManager))
+                val nativeManager = checkNotNull(binding.manager.invoke(null))
+                val lockData = checkNotNull(binding.data.invoke(nativeManager))
                 fun isLocked(task: SelectedRecentTask): Boolean {
                     return isLocking.invoke(lockData, task.component.packageName, task.userId.toString()) as Boolean
                 }

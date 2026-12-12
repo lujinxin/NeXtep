@@ -6,6 +6,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Base64
+import io.github.lujinxin.nextep.workspace.BilibiliVideoResize
 import io.github.lujinxin.nextep.workspace.ControlAreaVideoButtonBounds
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -14,6 +15,8 @@ import kotlin.math.abs
 
 /** Commands are restricted to controls discovered in this exact borrowed window. */
 internal object NativeVideoWindowControls {
+    const val BILIBILI_PACKAGE = BilibiliVideoResize.PACKAGE
+
     enum class Action { CLOSE, TOGGLE_PLAYBACK, FULLSCREEN }
     data class Controls(
         val close: String? = null,
@@ -23,7 +26,12 @@ internal object NativeVideoWindowControls {
         val closeChrome: CornerControl? = null,
         val fullscreenChrome: CornerControl? = null,
         val replacedClose: ControlAreaVideoButtonBounds? = null,
-    )
+    ) {
+        // Bilibili can remove its chrome while playing. Remember only the capability
+        // for this capture. request() always resolves a fresh, unique click target.
+        fun canReturnToApp(packageName: String, previouslyAvailable: Boolean): Boolean =
+            fullscreen != null || (packageName == BILIBILI_PACKAGE && previouslyAvailable)
+    }
     data class CornerControl(val glyph: String, val visibility: Int, val bounds: ControlAreaVideoButtonBounds,
         val alpha: Float = 1f)
 
@@ -183,9 +191,11 @@ internal object NativeVideoWindowControls {
         val playback = nodes.filter { it.actionable && it.id.matches(
             Regex("(?i)(?:.*_)?(?:play|pause|play_pause|playback_toggle)(?:_.*)?|(?:playPause|pausePlay)(?:Button|View)?")) }
         val profiled = dragonPlayerControls(root)
-        val fullscreen = nodes.filter { it.actionable && it.id.matches(
-            Regex("(?i)outside_resume_detail|(?:.*_)?(?:fullscreen|full_screen|expand|maximize)(?:_.*)?|(?:fullScreen|fullscreen|expand)(?:Button|View)")) &&
-            cornerBounds(it, root, right = true) != null }
+        val fullscreen = nodes.filter { node ->
+            node.actionable && (isBilibiliLiveReturn(node) ||
+                (node.id.matches(Regex("(?i)outside_resume_detail|(?:.*_)?(?:fullscreen|full_screen|expand|maximize)(?:_.*)?|(?:fullScreen|fullscreen|expand)(?:Button|View)")) &&
+                    cornerBounds(node, root, right = true) != null))
+        }
         val closeTarget = if (close.isEmpty()) profiled.close else close.singleOrNull()?.target
         val fullscreenTarget = if (fullscreen.isEmpty()) profiled.fullscreen else fullscreen.singleOrNull()?.target
         val seekControls = nodes.filter { node ->
@@ -206,6 +216,17 @@ internal object NativeVideoWindowControls {
             fullscreenChrome = nodes.singleOrNull { it.target == fullscreenTarget }?.let { cornerControl(it, root, right = true) },
         )
     }
+
+    private fun isBilibiliLiveReturn(node: Node): Boolean {
+        val chrome = node.parent ?: return false
+        // The live player uses a generic back ID. Match it only in its own floating-window chrome.
+        return node.id == "iv_back" && node.type.endsWith("ImageView") && chrome.id == "video_rect" &&
+            chrome.parent?.type == "com.bilibili.bililive.room.roomplayer.window.view.WindowRootConstraintLayout"
+    }
+
+    private fun isBilibiliUgcReturn(node: Node): Boolean =
+        node.id == "outside_resume_detail" &&
+            node.type == "com.bilibili.app.comm.ugc.miniplayer.common.widget.UgcMiniPlayerFullScreenWidget"
 
     private fun dragonPlayerControls(root: Node): Controls {
         // Recognize this player's complete native chrome structure. Obfuscated IDs
@@ -256,8 +277,11 @@ internal object NativeVideoWindowControls {
         if (path.any { it.left < 0 || it.top < 0 }) return null
         val left = path.sumOf { it.left }
         val top = path.sumOf { it.top }
+        // The UGC button keeps a fixed touch area even in a short 16:9 window.
+        // Still require the entire widget to be inside the upper right corner.
+        val maxHeight = if (right && isBilibiliUgcReturn(node)) 0.5f else 0.35f
         if (left < 0 || top < 0 || left + node.width > root.width || top + node.height > root.height ||
-            node.width > root.width * 0.4f || node.height > root.height * 0.35f ||
+            node.width > root.width * 0.4f || node.height > root.height * maxHeight ||
             top + node.height / 2f > root.height * 0.3f) return null
         val centre = left + node.width / 2f
         if (if (right) centre < root.width * 0.7f else centre > root.width * 0.3f) return null
