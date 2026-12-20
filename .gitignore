@@ -39,6 +39,7 @@ Tech_Spec.md
 
 # Local development, device probing, and regression helpers
 scripts/
+/app/src/test/
 
 # Signing material and environment files
 .env
