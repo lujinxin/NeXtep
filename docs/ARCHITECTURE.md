@@ -4,15 +4,16 @@ NeXtep keeps the stock ColorOS launcher and adds a SystemUI-owned workspace with
 
 ![NeXtep architecture](../assets/nextep-architecture.png)
 
-The diagram maps the process boundaries and responsibilities of the **2.2.2 implementation**. Explore the standalone [HTML viewer](architecture/nextep-architecture.html) or use the [JSON source](architecture/nextep-architecture.json). Source references point to commit `e7fe50101464d16a2cf378475819b77379641548`.
+The diagram maps the process boundaries and responsibilities of the **2.3.1 implementation**. Explore the standalone [HTML viewer](architecture/nextep-architecture.html) or use the [JSON source](architecture/nextep-architecture.json). Source references point to commit `6089aa2216b1c624e63ee2087d70e53632166898`.
 
 ## Process ownership
 
 | Process | Responsibilities |
 |---------|------------------|
 | Ordinary NeXtep APK | Settings, Advanced, About and energy-monitor pages; update checks; Quick Settings tile; trigger coordination and broker; persisted settings and permission-protected configuration services. |
-| `com.android.systemui` | Workspace state and recovery, gesture policy, recent tasks and previews, live monitoring, jump game, cross-window drag and drop, main and slot task presentation, and the video host. |
+| `com.android.systemui` | Workspace state and recovery, gesture policy, recent tasks and previews, live monitoring, jump game, cross-window drag and drop, main and slot task presentation, the video host, and per-app media volume control. |
 | Resolved ColorOS HOME package | Launcher transforms and inverse input mapping, return animation targets, app-start redirection, and native Recents card selection and background locking. |
+| Xiaomi HyperOS and Honor MagicOS HOME packages (experimental) | Framework-level launcher window adaptation, touch-coordinate mapping, and app-start redirection via `FrameworkLauncherHook`. |
 | `com.coloros.assistantscreen` | Separate assistant-panel window transforms, input mapping and restoration based on workspace state. It remains a separate process from HOME. |
 | `com.oplus.multiapp` | Handles NeXtep-marked clone launches through the OEM resolver, preserving the requested Android user. Unmarked requests keep the OEM chooser behavior. |
 | `system_server` | Four-finger touch observation, native video-window docking and restoration, targeted content-share permissions and routing, and window/display policy adaptations. |
@@ -65,7 +66,7 @@ These are separate presentation responsibilities inside SystemUI.
 
 [`MainTaskPresentationCoordinator`](../app/src/main/kotlin/io/github/lujinxin/nextep/task/MainTaskPresentationCoordinator.kt) handles foreground tasks on Display 0. HOME remains owned by launcher transforms. An ordinary fullscreen app uses `SurfaceTaskPresenter` and task-leash transforms, with bounds overrides cleared where required. Native freeform, PiP and split-screen surfaces keep their WM Shell ownership. Main-task transforms are restored before migration or workspace exit.
 
-[`NeXtepWindowController`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/NeXtepWindowController.kt) owns workspace windows, the viewport, visual transitions and slot coordination. [`ControlAreaPager`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaPager.kt) hosts the Tasks, Controls, and Video pages. On Controls, [`WorkspaceHeaderPager`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/WorkspaceHeaderPager.kt) cycles through the enabled monitoring, media controls, and jump game pages in the saved order. The app strip filters the launcher catalogue by app name or package name while its search field temporarily takes keyboard focus. Sampling pauses while hidden or locked, retains the last displayed values, and takes a short follow-up reading after resuming.
+[`NeXtepWindowController`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/NeXtepWindowController.kt) owns workspace windows, the viewport, visual transitions and slot coordination. [`ControlAreaPager`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaPager.kt) hosts the Tasks, Controls, Video and App volume pages. On Controls, [`WorkspaceHeaderPager`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/WorkspaceHeaderPager.kt) cycles through the enabled monitoring, media controls, and jump game pages in the saved order. The app strip filters the launcher catalogue by app name or package name while its search field temporarily takes keyboard focus. Sampling pauses while hidden or locked, retains the last displayed values, and takes a short follow-up reading after resuming.
 
 [`RecentTasksView`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/RecentTasksView.kt) loads task previews while the Tasks page is visible. It delegates task restoration and drag-and-drop to the workspace coordinator. The ColorOS launcher owns native background locks and checks them again before clearing tasks.
 
@@ -92,9 +93,15 @@ Failed moves retain recovery information. On workspace exit, tasks must leave th
 
 [`ControlAreaVideoController`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemserver/ControlAreaVideoController.kt) borrows a supported non-secure native PiP or app video window, reparents its surface through a dock, and applies the shared `ControlAreaVideoGeometry`. Playback and audio remain in the source app. The picture is uniformly scaled and centered; fill mode crops to the viewport. The display-aligned video canvas remains independent of the phone-aligned panel, and transparent unused space reveals its frosted wallpaper.
 
-The video page exposes seeking and return-to-player controls when the source provides the corresponding capabilities. Automatic floating video capture is configurable. The controller checks the current playback session before applying a seek and restores the native PiP surface before the system starts a full-screen transition.
+The video page exposes previous/next, seeking and return-to-player controls when the source provides the corresponding capabilities. Automatic floating video capture is configurable. The controller checks the current playback session before applying playback commands and restores the native PiP surface before the system starts a full-screen transition.
 
 An already embedded, valid source stays docked through a rotation transition; only acquisition of a new source waits for transition completion. Locking, exit, source or host invalidation, and an explicit return restore the native parent. The SystemUI host waits for a restoration acknowledgement before releasing the borrowed ancestor. It retries a failed restoration and retains the isolated ancestor if restoration remains unconfirmed. Source-player black bars are not detected or removed.
+
+### App volume ownership
+
+[`AppVolumeView`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/AppVolumeView.kt) displays a vertical slider and mute/restore action for each active media app. [`AppVolumeController`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/AppVolumeController.kt) observes Android playback configurations in SystemUI, resolves the full application UID (including the Android user), and maintains each app's selected gain independently. It applies a separate `VolumeShaper` multiplier through the compatible player proxy and reapplies the gain when a player is recreated or starts a new track. Android's system media volume remains effective.
+
+[`AppVolumeGlass`](../app/src/main/kotlin/io/github/lujinxin/nextep/systemui/AppVolumeGlass.kt) uses the shared liquid-glass renderer for the sliders and clips the flat-topped volume fill to the rounded track. The volume page observes playback while visible, and the controller continues tracking adjusted players as needed to preserve their gain.
 
 ## Energy diagnostics and runtime cost
 
