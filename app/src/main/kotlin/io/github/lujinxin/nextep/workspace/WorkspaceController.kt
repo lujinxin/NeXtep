@@ -3,9 +3,11 @@ package io.github.lujinxin.nextep.workspace
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import io.github.lujinxin.nextep.launcher.LauncherPackageResolver
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.systemui.NeXtepWindowController
 import io.github.lujinxin.nextep.systemui.SystemUiRootTransformController
+import io.github.lujinxin.nextep.systemui.SystemUiRuntime
 import io.github.lujinxin.nextep.systemui.SystemDialogLayoutController
 import io.github.lujinxin.nextep.task.MainTaskPresentationCoordinator
 import io.github.lujinxin.nextep.trigger.TriggerBroadcastContract
@@ -99,7 +101,15 @@ class WorkspaceController(
         return try {
             val geometry = windowController.setSidebarSide(side).getOrThrow()
             SystemUiRootTransformController.setGeometry(geometry)
-            mainTaskPresenter.reconcileForeground(geometry).getOrThrow()
+            val presentation = mainTaskPresenter.reconcileForeground(geometry)
+            val retryPresentation = presentation.isFailure && LauncherPackageResolver.usesFrameworkHooks(
+                TriggerBroadcastContract.resolveHomePackage(applicationContext),
+            )
+            if (retryPresentation) {
+                // Native overview can temporarily hide the foreground task or its
+                // leash. Keep the selected side and let the task observer refit it.
+                NeXtepLog.warn("sidebar_side", "Main task presentation will retry", presentation.exceptionOrNull())
+            } else presentation.getOrThrow()
             SystemServerWorkspaceBridge.publish(applicationContext, true, geometry)
             TriggerBroadcastContract.systemUiSetIntent(applicationContext, true)?.let {
                 applicationContext.sendBroadcast(it)
@@ -109,6 +119,7 @@ class WorkspaceController(
             )
             state = WorkspaceState.Active(geometry)
             SystemDialogLayoutController.setGeometry(geometry)
+            if (retryPresentation) SystemUiRuntime.onTasksChanged()
             NeXtepLog.info("workspace", "Sidebar moved side=$side geometry=$geometry")
             true
         } catch (error: Throwable) {

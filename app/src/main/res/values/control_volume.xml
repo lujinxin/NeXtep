@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="control_page_volume">App volume</string>
+    <string name="control_volume_loading">Loading app volume…</string>
+    <string name="control_volume_empty">No apps are playing media</string>
+    <string name="control_volume_unavailable">App volume is unavailable on this device</string>
+    <string name="control_volume_player_unavailable">Volume control unavailable</string>
+    <string name="control_volume_app">%1$s volume</string>
+    <string name="control_volume_mute">Mute %1$s</string>
+    <string name="control_volume_unmute">Unmute %1$s</string>
+</resources>

@@ -13,6 +13,7 @@ import android.view.View
 import android.view.Display
 import android.view.WindowManager
 import android.graphics.Matrix
+import android.graphics.Point
 import android.graphics.Rect
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.systemui.SystemDialogLayoutController
@@ -230,11 +231,17 @@ object LauncherTransformController {
             return
         }
         val isAssistant = LauncherPackageResolver.isAssistantScreen(decor.context)
+        val frameworkLauncher = LauncherPackageResolver.usesFrameworkHooks(decor.context.packageName)
         val display = decor.display
         val displayMetrics = decor.resources.displayMetrics
         val screenWidth = displayMetrics.widthPixels
         val screenHeight = displayMetrics.heightPixels
-        val geometry = SystemServerWorkspaceBridge.activeGeometry(decor.context) ?: WorkspaceGeometry.forDisplay(
+        val publishedGeometry = SystemServerWorkspaceBridge.activeGeometry(decor.context)
+        if (frameworkLauncher && publishedGeometry == null) {
+            releaseViewportTransform(decor)
+            return
+        }
+        val geometry = publishedGeometry ?: WorkspaceGeometry.forDisplay(
             screenWidth,
             screenHeight,
             SystemServerWorkspaceBridge.sidebarSide(decor.context),
@@ -264,7 +271,22 @@ object LauncherTransformController {
             animationViewport = AnimationViewport(display, geometry.displayRotation, WeakReference(decor))
         }
         val saved = assistantRoots[decor]
-        val sourceBounds = if (isAssistant && saved != null) {
+        val windowOrigin = if (frameworkLauncher) {
+            val onScreen = IntArray(2)
+            val inWindow = IntArray(2)
+            decor.getLocationOnScreen(onScreen)
+            decor.getLocationInWindow(inWindow)
+            Point(onScreen[0] - inWindow[0], onScreen[1] - inWindow[1])
+        } else null
+        val sourceBounds = if (windowOrigin != null) {
+            // HOME and a standalone Recents Activity can have different inset
+            // frames. Intersect the physical viewport with this window's root.
+            Rect(geometry.availableLeft, geometry.availableTop,
+                geometry.availableRight, geometry.availableBottom).apply {
+                offset(-windowOrigin.x, -windowOrigin.y)
+                if (!intersect(0, 0, decor.width, decor.height)) setEmpty()
+            }
+        } else if (isAssistant && saved != null) {
             // Use SystemUI's recorded navigation mode, including zero padding in
             // gesture mode. A page transition must not sample different live insets.
             val insets = geometry.navigationInsets
@@ -272,8 +294,22 @@ object LauncherTransformController {
                 decor.width - insets.right, decor.height - insets.bottom)
         } else Rect(geometry.availableLeft, geometry.availableTop,
             geometry.availableRight, geometry.availableBottom)
-        if (sourceBounds.width() <= 0 || sourceBounds.height() <= 0) return
-        val transform = if (isAssistant && saved != null) {
+        if (sourceBounds.isEmpty) {
+            if (frameworkLauncher) releaseViewportTransform(decor)
+            return
+        }
+        val transform = if (windowOrigin != null) {
+            val scale = minOf(geometry.contentWidth.toFloat() / sourceBounds.width(),
+                geometry.contentHeight.toFloat() / sourceBounds.height())
+            TouchCoordinateMapper.Transform(
+                scaleX = scale,
+                scaleY = scale,
+                translationX = geometry.contentLeft - windowOrigin.x - sourceBounds.left * scale +
+                    (geometry.contentWidth - sourceBounds.width() * scale) / 2f,
+                translationY = geometry.contentTop - windowOrigin.y - sourceBounds.top * scale +
+                    (geometry.contentHeight - sourceBounds.height() * scale) / 2f,
+            )
+        } else if (isAssistant && saved != null) {
             val scale = minOf(geometry.contentWidth.toFloat() / sourceBounds.width(),
                 geometry.contentHeight.toFloat() / sourceBounds.height())
             TouchCoordinateMapper.Transform(

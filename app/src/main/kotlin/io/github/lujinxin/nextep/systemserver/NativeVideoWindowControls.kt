@@ -17,7 +17,7 @@ import kotlin.math.abs
 internal object NativeVideoWindowControls {
     const val BILIBILI_PACKAGE = BilibiliVideoResize.PACKAGE
 
-    enum class Action { CLOSE, TOGGLE_PLAYBACK, FULLSCREEN }
+    enum class Action { CLOSE, TOGGLE_PLAYBACK, FULLSCREEN, PREVIOUS, NEXT }
     data class Controls(
         val close: String? = null,
         val playbackToggle: String? = null,
@@ -26,6 +26,8 @@ internal object NativeVideoWindowControls {
         val closeChrome: CornerControl? = null,
         val fullscreenChrome: CornerControl? = null,
         val replacedClose: ControlAreaVideoButtonBounds? = null,
+        val previous: String? = null,
+        val next: String? = null,
     ) {
         // Bilibili can remove its chrome while playing. Remember only the capability
         // for this capture. request() always resolves a fresh, unique click target.
@@ -80,6 +82,10 @@ internal object NativeVideoWindowControls {
     private val nonTimelineId = Regex("(?i)volume|brightness|speed|rate")
     private val timelineId = Regex("(?i)seek|timeline|playback_position")
     private val playerTimelineType = Regex("(?i)(?:video|player|media|playback|timeline).*SeekBar$")
+    private val previousVideoId = Regex("(?i)(?:.*_)?(?:previous|prev)_(?:episode|video)(?:_(?:button|view|icon))?|" +
+        "(?:.*_)?(?:previous|prev)(?:Episode|Video)(?:Button|View|Icon)?|(?:.*_)?skip_to_previous(?:_(?:button|view|icon))?")
+    private val nextVideoId = Regex("(?i)(?:.*_)?next_(?:episode|video)(?:_(?:button|view|icon))?|" +
+        "(?:.*_)?next(?:Episode|Video)(?:Button|View|Icon)?|(?:.*_)?skip_to_next(?:_(?:button|view|icon))?")
 
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "NeXtep-NativeVideoControls").apply { isDaemon = true }
@@ -116,6 +122,8 @@ internal object NativeVideoWindowControls {
                     Action.CLOSE -> controls.close
                     Action.TOGGLE_PLAYBACK -> controls.playbackToggle
                     Action.FULLSCREEN -> controls.fullscreen
+                    Action.PREVIOUS -> controls.previous
+                    Action.NEXT -> controls.next
                 }) { "No unambiguous native $action control" }
                 check(isCurrent()) { "Video source changed while locating $action" }
                 // Never retry: some frameworks invoke the listener and then fail
@@ -188,7 +196,7 @@ internal object NativeVideoWindowControls {
         if (root.properties["getVisibility"] !in setOf("VISIBLE", "0", "0x0")) return Controls()
         val close = nodes.filter { it.actionable && it.id.matches(
             Regex("(?i)(?:.*_)?(?:close|dismiss)(?:_.*)?|close(?:Window|Button|View)")) }
-        val playback = nodes.filter { it.actionable && it.id.matches(
+        val playback = nodes.filter { it.actionable && !previousVideoId.matches(it.id) && !nextVideoId.matches(it.id) && it.id.matches(
             Regex("(?i)(?:.*_)?(?:play|pause|play_pause|playback_toggle)(?:_.*)?|(?:playPause|pausePlay)(?:Button|View)?")) }
         val profiled = dragonPlayerControls(root)
         val fullscreen = nodes.filter { node ->
@@ -214,6 +222,8 @@ internal object NativeVideoWindowControls {
             fullscreen = fullscreenTarget,
             closeChrome = nodes.singleOrNull { it.target == closeTarget }?.let { cornerControl(it, root, right = false) },
             fullscreenChrome = nodes.singleOrNull { it.target == fullscreenTarget }?.let { cornerControl(it, root, right = true) },
+            previous = nodes.singleOrNull { it.actionable && previousVideoId.matches(it.id) }?.target,
+            next = nodes.singleOrNull { it.actionable && nextVideoId.matches(it.id) }?.target,
         )
     }
 

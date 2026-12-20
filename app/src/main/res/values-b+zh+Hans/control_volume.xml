@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="control_page_volume">应用音量</string>
+    <string name="control_volume_loading">正在加载应用音量…</string>
+    <string name="control_volume_empty">暂无正在播放媒体的应用</string>
+    <string name="control_volume_unavailable">当前设备无法获取应用音量</string>
+    <string name="control_volume_player_unavailable">无法调节音量</string>
+    <string name="control_volume_app">%1$s 音量</string>
+    <string name="control_volume_mute">静音 %1$s</string>
+    <string name="control_volume_unmute">恢复 %1$s 音量</string>
+</resources>

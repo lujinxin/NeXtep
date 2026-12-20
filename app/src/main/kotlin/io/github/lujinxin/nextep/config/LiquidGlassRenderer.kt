@@ -16,8 +16,16 @@ import android.graphics.SweepGradient
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import kotlin.math.roundToInt
 
-/** Records only the page, then composites glass and an independent moving lens. */
-internal class LiquidGlassRenderer(private val context: Context) {
+internal data class LiquidGlassPalette(val dark: Boolean, val page: Int, val tint: Int, val selection: Int)
+
+/** Records the backdrop, then composites glass and an independent moving lens. */
+internal class LiquidGlassRenderer(
+    context: Context,
+    private val palette: () -> LiquidGlassPalette = {
+        LiquidGlassPalette(SettingsPalette.isDark(context), SettingsPalette.page(context),
+            SettingsPalette.glassTint(context), SettingsPalette.container(context))
+    },
+) {
     private val density = context.resources.displayMetrics.density
     private val margin = (40f * density).roundToInt()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -39,14 +47,21 @@ internal class LiquidGlassRenderer(private val context: Context) {
     private val blur = RenderEffect.createBlurEffect(4f * density, 4f * density, vibrancy, Shader.TileMode.CLAMP)
 
     fun capture(source: RenderNode, width: Int, height: Int, sourceX: Int, sourceY: Int) {
+        captureBackdrop(width, height) { page ->
+            page.translate(sourceX.toFloat(), sourceY.toFloat())
+            page.drawRenderNode(source)
+        }
+    }
+
+    fun captureBackdrop(width: Int, height: Int, drawBackdrop: (Canvas) -> Unit) {
         captureWidth = width + 2 * margin
         captureHeight = height + 2 * margin
         pageNode.setPosition(0, 0, captureWidth, captureHeight)
         val page = pageNode.beginRecording(captureWidth, captureHeight)
         try {
-            page.drawColor(SettingsPalette.page(context))
-            page.translate((sourceX + margin).toFloat(), (sourceY + margin).toFloat())
-            page.drawRenderNode(source)
+            page.drawColor(palette().page)
+            page.translate(margin.toFloat(), margin.toFloat())
+            drawBackdrop(page)
         } finally { pageNode.endRecording() }
         glassNode.setPosition(-margin, -margin, width + margin, height + margin)
         val glass = glassNode.beginRecording(captureWidth, captureHeight)
@@ -57,7 +72,10 @@ internal class LiquidGlassRenderer(private val context: Context) {
     }
 
     private fun baseEffect(bounds: RectF): RenderEffect {
-        return opticalEffect(bounds, 24f * density, 24f * density, false)?.let {
+        // The vertical volume vessel is narrower than the navigation capsule.
+        val height = if (bounds.width() < bounds.height()) minOf(24f * density, bounds.width() * 0.48f)
+            else 24f * density
+        return opticalEffect(bounds, height, 24f * density, false)?.let {
             RenderEffect.createChainEffect(it, blur)
         } ?: blur
     }
@@ -86,12 +104,12 @@ internal class LiquidGlassRenderer(private val context: Context) {
         else {
             paint.shader = null
             paint.style = Paint.Style.FILL
-            paint.color = SettingsPalette.page(context)
+            paint.color = palette().page
             canvas.drawRect(bounds, paint)
         }
         paint.shader = null
         paint.style = Paint.Style.FILL
-        paint.color = SettingsPalette.glassTint(context)
+        paint.color = palette().tint
         canvas.drawRect(bounds, paint)
         canvas.restoreToCount(save)
         drawRim(canvas, bounds, 0.75f)
@@ -108,7 +126,7 @@ internal class LiquidGlassRenderer(private val context: Context) {
             roundedClip(canvas, lensBounds)
             paint.style = Paint.Style.FILL
             paint.shader = null
-            paint.color = SettingsPalette.container(context)
+            paint.color = palette().selection
             canvas.drawRect(lensBounds, paint)
             drawAccentItems(canvas)
             canvas.restoreToCount(save)
@@ -132,7 +150,7 @@ internal class LiquidGlassRenderer(private val context: Context) {
         canvas.drawRenderNode(selectionNode)
         paint.style = Paint.Style.FILL
         paint.shader = null
-        val neutral = if (SettingsPalette.isDark(context)) Color.WHITE else Color.BLACK
+        val neutral = if (palette().dark) Color.WHITE else Color.BLACK
         paint.color = androidx.core.graphics.ColorUtils.setAlphaComponent(neutral, (17.85f * (1f - press)).roundToInt())
         canvas.drawRect(lensBounds, paint)
         paint.color = Color.argb((7.65f * press).roundToInt(), 0, 0, 0)
@@ -143,14 +161,16 @@ internal class LiquidGlassRenderer(private val context: Context) {
 
     private fun roundedClip(canvas: Canvas, bounds: RectF) {
         clip.reset()
-        clip.addRoundRect(bounds, bounds.height() / 2f, bounds.height() / 2f, Path.Direction.CW)
+        val radius = minOf(bounds.width(), bounds.height()) / 2f
+        clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
         canvas.clipPath(clip)
     }
 
     private fun drawRim(canvas: Canvas, bounds: RectF, strength: Float) {
         if (strength <= 0f) return
-        val high = if (SettingsPalette.isDark(context)) 125 else 235
-        val low = if (SettingsPalette.isDark(context)) 16 else 35
+        val dark = palette().dark
+        val high = if (dark) 125 else 235
+        val low = if (dark) 16 else 35
         fun alpha(value: Int) = Color.argb((value * strength).roundToInt(), 255, 255, 255)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = density
@@ -160,7 +180,10 @@ internal class LiquidGlassRenderer(private val context: Context) {
             floatArrayOf(0f, 0.2f, 0.45f, 0.7f, 1f))
         inset.set(bounds)
         inset.inset(density / 2f, density / 2f)
-        canvas.drawRoundRect(inset, inset.height() / 2f, inset.height() / 2f, paint)
+        if (!inset.isEmpty) {
+            val radius = minOf(inset.width(), inset.height()) / 2f
+            canvas.drawRoundRect(inset, radius, radius, paint)
+        }
         paint.shader = null
         paint.style = Paint.Style.FILL
     }

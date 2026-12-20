@@ -1,7 +1,7 @@
 id=nextep
 name=NeXtep
-version=2.3.0
-versionCode=23
+version=2.3.1 beta1
+versionCode=24
 author=lujinxin
 description=ColorOS 16 native side workspace foundation
 minApiVersion=101
