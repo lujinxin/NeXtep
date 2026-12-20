@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="control_page_volume">앱 볼륨</string>
+    <string name="control_volume_loading">앱 볼륨 불러오는 중…</string>
+    <string name="control_volume_empty">미디어를 재생 중인 앱이 없습니다</string>
+    <string name="control_volume_unavailable">이 기기에서 앱 볼륨을 가져올 수 없습니다</string>
+    <string name="control_volume_player_unavailable">볼륨을 조절할 수 없습니다</string>
+    <string name="control_volume_app">%1$s 볼륨</string>
+    <string name="control_volume_mute">%1$s 음소거</string>
+    <string name="control_volume_unmute">%1$s 음소거 해제</string>
+</resources>

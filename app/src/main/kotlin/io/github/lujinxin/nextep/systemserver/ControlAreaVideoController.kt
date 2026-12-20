@@ -99,6 +99,8 @@ internal object ControlAreaVideoController {
             PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING)
         val canControl: Boolean get() = state.actions and (PlaybackState.ACTION_PLAY_PAUSE or
             (if (playing) PlaybackState.ACTION_PAUSE else PlaybackState.ACTION_PLAY)) != 0L
+        val canSkipPrevious: Boolean get() = state.actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L
+        val canSkipNext: Boolean get() = state.actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L
         val canSeek: Boolean get() = durationMs > 0L && state.position >= 0L &&
             (state.actions and PlaybackState.ACTION_SEEK_TO) != 0L
         val advancing: Boolean get() = state.state in setOf(PlaybackState.STATE_PLAYING,
@@ -347,8 +349,10 @@ internal object ControlAreaVideoController {
             updateFloatingPipInputOrder(nativePip, display, transaction)
             val selected = embedded?.source ?: candidates.firstOrNull()
             val playback = selected?.let(::playbackFor)
-            val pipPlayback = selected?.let(::pipPlaybackFor)
-            val nativePlaybackAvailable = selected?.let(::hasNativePlayback) == true
+            val pipActions = selected?.let(::pipActionsFor).orEmpty()
+            val pipPlayback = pipPlaybackFor(pipActions)
+            val nativeControls = selected?.let(::nativeControlsFor)
+            val nativePlaybackAvailable = nativeControls?.playbackToggle != null
             publish(ControlAreaVideoState(
                 available = selected != null,
                 embedded = embedded != null,
@@ -363,11 +367,15 @@ internal object ControlAreaVideoController {
                 releaseToken = releaseToken,
                 playing = pipPlayback?.playing ?: playback?.playing ?: true,
                 canControlPlayback = pipPlayback != null || playback?.canControl == true || nativePlaybackAvailable,
+                canSkipPrevious = playback?.canSkipPrevious == true ||
+                    pipSkipAction(pipActions, previous = true) != null || nativeControls?.previous != null,
+                canSkipNext = playback?.canSkipNext == true ||
+                    pipSkipAction(pipActions, previous = false) != null || nativeControls?.next != null,
                 playbackToggleOnly = nativePlaybackAvailable || (pipPlayback != null && pipPlayback.playing == null),
                 nativeInput = embedded != null && nativeInputCrop != null,
                 sourceWidth = selected?.bounds?.width() ?: 0,
                 sourceHeight = selected?.bounds?.height() ?: 0,
-                nativeSeekAvailable = nativeInputCrop != null && selected?.let(::nativeControlsFor)?.seekable == true,
+                nativeSeekAvailable = nativeInputCrop != null && nativeControls?.seekable == true,
                 canSeek = playback?.canSeek == true,
                 durationMs = playback?.durationMs ?: 0L,
                 positionMs = playback?.state?.position ?: -1L,
@@ -375,7 +383,7 @@ internal object ControlAreaVideoController {
                 playbackSpeed = if (playback?.advancing == true) playback.state.playbackSpeed else 0f,
                 mediaSessionToken = playback?.controller?.sessionToken,
                 mediaId = playback?.mediaId,
-                nativeCloseBounds = selected?.let(::nativeControlsFor)?.replacedClose,
+                nativeCloseBounds = nativeControls?.replacedClose,
                 canReturnToApp = selected != null &&
                     (selected.pip || nativePlaybackFor(selected)?.canReturnToApp == true),
                 floatingPipBounds = nativePip?.bounds?.let(::Rect),
@@ -438,6 +446,7 @@ internal object ControlAreaVideoController {
                 if (intent.action == ControlAreaVideoContract.ACTION_COMMAND && command in setOf(
                         ControlAreaVideoContract.COMMAND_PLAY, ControlAreaVideoContract.COMMAND_PAUSE,
                         ControlAreaVideoContract.COMMAND_TOGGLE_PLAYBACK,
+                        ControlAreaVideoContract.COMMAND_PREVIOUS, ControlAreaVideoContract.COMMAND_NEXT,
                         ControlAreaVideoContract.COMMAND_CLOSE, ControlAreaVideoContract.COMMAND_SEEK,
                         ControlAreaVideoContract.COMMAND_FULLSCREEN)) {
                     handlePlaybackCommand(session, intent.getLongExtra(ControlAreaVideoContract.EXTRA_SOURCE_ID, 0L),
@@ -492,7 +501,9 @@ internal object ControlAreaVideoController {
             embedded?.source?.takeIf { host?.session == session && host?.active == true &&
                 requestedId > 0L && sourceId(it) == requestedId }
         } ?: return
-        if (command == ControlAreaVideoContract.COMMAND_SEEK) refreshMediaPackages()
+        val skipping = command == ControlAreaVideoContract.COMMAND_PREVIOUS ||
+            command == ControlAreaVideoContract.COMMAND_NEXT
+        if (skipping || command == ControlAreaVideoContract.COMMAND_SEEK) refreshMediaPackages()
         val playback = playbackFor(source)
         if (command == ControlAreaVideoContract.COMMAND_CLOSE) {
             closeNativeSource(session, source)
@@ -501,6 +512,9 @@ internal object ControlAreaVideoController {
         } else if (command == ControlAreaVideoContract.COMMAND_SEEK) {
             if (playback == null || !seekPlayback(session, source, playback, expectedMediaSession,
                     expectedDurationMs, expectedMediaId, positionMs)) return
+        } else if (skipping) {
+            if (!skipPlayback(session, source, playback, expectedMediaSession,
+                    previous = command == ControlAreaVideoContract.COMMAND_PREVIOUS)) return
         } else if (command == ControlAreaVideoContract.COMMAND_TOGGLE_PLAYBACK && hasNativePlayback(source)) {
             val client = ControlVideoReflect.field(source.container, "mClient") ?: return
             NativeVideoWindowControls.request(
@@ -635,10 +649,48 @@ internal object ControlAreaVideoController {
         }
     }
 
+    private fun skipPlayback(session: IBinder, source: Source, playback: Playback?,
+        expectedMediaSession: MediaSession.Token?, previous: Boolean): Boolean {
+        if (!isCurrentSource(session, source)) return false
+        val controller = playback?.controller
+        if (controller != null && controller.sessionToken == expectedMediaSession) {
+            val action = if (previous) PlaybackState.ACTION_SKIP_TO_PREVIOUS else PlaybackState.ACTION_SKIP_TO_NEXT
+            if ((controller.playbackState?.actions ?: 0L) and action != 0L && isCurrentSource(session, source)) {
+                if (previous) controller.transportControls.skipToPrevious() else controller.transportControls.skipToNext()
+                return true
+            }
+        }
+
+        val pipAction = withWindowLock {
+            if (isCurrentSource(session, source)) pipSkipAction(pipActionsFor(source), previous) else null
+        }
+        if (pipAction != null) {
+            if (!isCurrentSource(session, source)) return false
+            pipAction.actionIntent.send()
+            return true
+        }
+
+        val native = nativePlaybackFor(source) ?: return false
+        if ((if (previous) native.controls.previous else native.controls.next) == null) return false
+        val client = ControlVideoReflect.field(source.container, "mClient") ?: return false
+        val action = if (previous) NativeVideoWindowControls.Action.PREVIOUS else NativeVideoWindowControls.Action.NEXT
+        NativeVideoWindowControls.request(action,
+            isCurrent = { isCurrentSource(session, source, native.chrome) },
+            execute = { name, parameters, output ->
+                ControlVideoReflect.callRequired(client, "executeCommand", name, parameters, output)
+            },
+            onFinished = { result ->
+                result.onFailure { NeXtepLog.warn("control_video", "Native episode change click returned no confirmation", it) }
+                handler.post { if (isCurrentSource(session, source, native.chrome)) probeNativePlayback(force = true) }
+            },
+        )
+        return true
+    }
+
     private fun dispatchPipPlayback(session: IBinder, source: Source, command: String?): Boolean {
         if (!source.pip) return false
         val playback = withWindowLock {
-            if (isCurrentSource(session, source)) pipPlaybackFor(source) else null
+            if (isCurrentSource(session, source)) pipPlaybackFor(pipActionsFor(source)) else null
         } ?: return false
         val requestedPlaying = when (command) {
             ControlAreaVideoContract.COMMAND_PLAY -> true
@@ -654,19 +706,27 @@ internal object ControlAreaVideoController {
         }.onFailure { NeXtepLog.warn("control_video", "Native PiP playback action failed", it) }.isSuccess
     }
 
-    private fun pipPlaybackFor(source: Source): PipPlayback? {
-        if (!source.pip) return null
+    private fun pipActionsFor(source: Source): List<RemoteAction> {
+        if (!source.pip) return emptyList()
         val activity = if (source.surfaceOwner !== source.container) source.surfaceOwner
-            else ControlVideoReflect.call(source.container, "getTopNonFinishingActivity") ?: return null
+            else ControlVideoReflect.call(source.container, "getTopNonFinishingActivity") ?: return emptyList()
         val params = ControlVideoReflect.field(activity, "pictureInPictureArgs")
-            ?: ControlVideoReflect.call(activity, "getPictureInPictureArgs") ?: return null
-        val actions = ControlVideoReflect.call(params, "getActions") as? List<*> ?: return null
+            ?: ControlVideoReflect.call(activity, "getPictureInPictureArgs") ?: return emptyList()
+        val actions = ControlVideoReflect.call(params, "getActions") as? List<*> ?: return emptyList()
+        return actions.filterIsInstance<RemoteAction>().filter { action ->
+            action.isEnabled && action.actionIntent.creatorPackage == source.packageName &&
+                (source.ownerUid == null || action.actionIntent.creatorUid == source.ownerUid)
+        }
+    }
+
+    private fun pipActionLabels(action: RemoteAction): List<String> =
+        listOf(action.title, action.contentDescription).map { it.toString().trim().lowercase(Locale.ROOT) }
+
+    private fun pipPlaybackFor(actions: List<RemoteAction>): PipPlayback? {
         // PiP apps may publish working transport actions while their MediaSession reports NONE.
         // Match only an unambiguous play/pause action supplied by this player's own app.
         val candidates = actions.mapNotNull { action ->
-            if (action !is RemoteAction || !action.isEnabled || action.actionIntent.creatorPackage != source.packageName ||
-                (source.ownerUid != null && action.actionIntent.creatorUid != source.ownerUid)) return@mapNotNull null
-            val labels = listOf(action.title, action.contentDescription).map { it.toString().trim().lowercase(Locale.ROOT) }
+            val labels = pipActionLabels(action)
             val canPause = labels.any { it in pipPauseLabels }
             val canPlay = labels.any { it in pipPlayLabels }
             when {
@@ -680,6 +740,22 @@ internal object ControlAreaVideoController {
         val directional = candidates.filter { it.playing != null }
         return directional.singleOrNull() ?: candidates.filter { it.playing == null }.singleOrNull()
     }
+
+    private fun pipSkipAction(actions: List<RemoteAction>, previous: Boolean): RemoteAction? {
+        val expected = if (previous) pipPreviousLabels else pipNextLabels
+        val opposite = if (previous) pipNextLabels else pipPreviousLabels
+        return actions.singleOrNull { action ->
+            val labels = pipActionLabels(action)
+            labels.any { it in expected } && labels.none { it in opposite }
+        }
+    }
+
+    private val pipPreviousLabels = setOf("previous", "previous video", "previous episode", "previous track",
+        "skip to previous", "上一集", "上一p", "上一个视频", "上一個影片", "上一首", "前の動画", "前のエピソード", "前の曲",
+        "이전 동영상", "이전 에피소드", "이전 곡")
+    private val pipNextLabels = setOf("next", "next video", "next episode", "next track", "skip to next",
+        "下一集", "下一p", "下一个视频", "下一個影片", "下一首", "次の動画", "次のエピソード", "次の曲",
+        "다음 동영상", "다음 에피소드", "다음 곡")
 
     private val pipPlayLabels = setOf("play", "play video", "resume", "resume video", "resume playback", "播放",
         "播放视频", "播放影片", "继续播放", "繼續播放", "恢复播放", "恢復播放", "再生", "재생")

@@ -3,6 +3,7 @@ package io.github.lujinxin.nextep.trigger
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.app.PendingIntent
 
@@ -94,13 +95,15 @@ object TriggerBroadcastContract {
             .putExtra(EXTRA_LAUNCHER_IDENTITY, identity)
     }
 
-    fun resolveHomePackage(context: Context): String? {
+    fun resolveHomePackage(context: Context): String? =
+        resolveHomeActivity(context)?.packageName
+
+    internal fun resolveHomeActivity(context: Context): ActivityInfo? {
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         return context.packageManager
             .resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
             ?.activityInfo
-            ?.packageName
-            ?.takeIf { it.isNotBlank() && it != "android" }
+            ?.takeIf { it.packageName.isNotBlank() && it.packageName != "android" }
     }
 
     private fun targetIntent(action: String, targetPackage: String): Intent =

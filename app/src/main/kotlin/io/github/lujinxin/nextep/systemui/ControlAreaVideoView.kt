@@ -113,6 +113,12 @@ internal class ControlAreaVideoView(
     private val playbackButton = VideoGlassButton(context, VideoGlassButton.Icon.PAUSE).apply {
         setOnClickListener { changePlayback() }
     }
+    private val previousButton = VideoGlassButton(context, VideoGlassButton.Icon.PREVIOUS).apply {
+        setOnClickListener { skipPlayback(previous = true) }
+    }
+    private val nextButton = VideoGlassButton(context, VideoGlassButton.Icon.NEXT).apply {
+        setOnClickListener { skipPlayback(previous = false) }
+    }
     private val sizingButton = VideoGlassButton(context, VideoGlassButton.Icon.FILL).apply {
         setOnClickListener {
             if (!canShowControls()) return@setOnClickListener
@@ -139,13 +145,10 @@ internal class ControlAreaVideoView(
             }
         }
     }
-    private val videoControls = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        val buttons = listOf(playbackButton, sizingButton, returnToAppButton, releaseButton, closeButton)
-        buttons.forEach { button ->
-            addView(button, LinearLayout.LayoutParams(0, dp(48), 1f))
-        }
-    }
+    private val leftButtons = listOf(sizingButton, returnToAppButton)
+    private val rightButtons = listOf(releaseButton, closeButton)
+    private val playbackButtons = listOf(previousButton, playbackButton, nextButton)
+    private val overlayButtons = leftButtons + rightButtons + playbackButtons
     private val controlsButton = VideoGlassButton(context, VideoGlassButton.Icon.MORE).apply {
         setOnClickListener { setControlsVisible(true) }
     }
@@ -209,15 +212,9 @@ internal class ControlAreaVideoView(
         clipToPadding = true
         addView(surfaceView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(emptyContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(videoControls, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.END).apply {
-            // Compact glass icons retain their 48dp touch targets below the status band.
-            topMargin = dp(WorkspaceControlMetrics.STATUS_HEIGHT_DP - 4)
-            marginEnd = dp(8)
-        })
-        addView(controlsButton, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(WorkspaceControlMetrics.STATUS_HEIGHT_DP - 4)
-            marginEnd = dp(8)
-        })
+        for (button in overlayButtons + controlsButton) {
+            addView(button, LayoutParams(dp(48), dp(48)))
+        }
         addView(progressControls, LayoutParams(LayoutParams.MATCH_PARENT, dp(36)))
         renderState()
     }
@@ -228,13 +225,14 @@ internal class ControlAreaVideoView(
         val viewport = ControlAreaVideoGeometry.viewport(measuredWidth, measuredHeight, panelRotation,
             ControlAreaVideoGeometry.Clip(0, 0, measuredWidth, measuredHeight))
         val availableWidth = (viewport.width - dp(16)).coerceAtLeast(1)
-        if (videoControls.visibility == VISIBLE) {
-            val buttonCount = (0 until videoControls.childCount).count {
-                videoControls.getChildAt(it).visibility != GONE
+        if (controlsVisible) {
+            val cornerButtonCount = (leftButtons + rightButtons).count { it.visibility == VISIBLE }
+            val buttonSize = minOf(dp(48), ((availableWidth - dp(8)) /
+                maxOf(cornerButtonCount, playbackButtons.size)).coerceAtLeast(1))
+            val buttonSpec = MeasureSpec.makeMeasureSpec(buttonSize, MeasureSpec.EXACTLY)
+            for (button in overlayButtons) {
+                if (button.visibility == VISIBLE) button.measure(buttonSpec, buttonSpec)
             }
-            val rowWidth = minOf(buttonCount * dp(48), availableWidth)
-            videoControls.measure(MeasureSpec.makeMeasureSpec(rowWidth, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(dp(48), MeasureSpec.EXACTLY))
         }
         if (progressControls.visibility != GONE) {
             progressControls.measure(MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.EXACTLY),
@@ -245,18 +243,40 @@ internal class ControlAreaVideoView(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         val viewport = videoViewport() ?: return
-        for (row in listOf(videoControls, controlsButton)) {
-            if (row.visibility != VISIBLE) continue
-            val cx = viewport.width - dp(8) - row.measuredWidth / 2f
-            val rowTop = dp(WorkspaceControlMetrics.STATUS_HEIGHT_DP - 4).toFloat()
-            layoutUpright(row, cx, rowTop + row.measuredHeight / 2f)
+        val rowTop = dp(WorkspaceControlMetrics.STATUS_HEIGHT_DP - 4).toFloat()
+        val margin = dp(8).toFloat()
+        val bottomMargin = dp(6).toFloat()
+        if (controlsButton.visibility == VISIBLE) {
+            layoutUpright(controlsButton, viewport.width - margin - controlsButton.measuredWidth / 2f,
+                rowTop + controlsButton.measuredHeight / 2f)
         }
-        if (progressControls.visibility == GONE) return
         val cx = viewport.width / 2f
-        // Keep the indicator area available for changing pages.
-        val cy = (viewport.height - dp(18) - progressControls.measuredHeight / 2f)
-            .coerceAtLeast(progressControls.measuredHeight / 2f)
-        layoutUpright(progressControls, cx, cy)
+        var playbackBottom = viewport.height - bottomMargin
+        if (progressControls.visibility == VISIBLE) {
+            val halfProgress = progressControls.measuredHeight / 2f
+            val cy = (playbackBottom - halfProgress).coerceAtLeast(halfProgress)
+            layoutUpright(progressControls, cx, cy)
+            playbackBottom = cy - halfProgress
+        }
+        if (!controlsVisible) return
+
+        val buttonSize = playbackButton.measuredWidth.toFloat()
+        val halfButton = buttonSize / 2f
+        val cornerY = rowTop + halfButton
+        leftButtons.filter { it.visibility == VISIBLE }.forEachIndexed { index, button ->
+            layoutUpright(button, margin + halfButton + index * buttonSize, cornerY)
+        }
+        rightButtons.asReversed().forEachIndexed { index, button ->
+            layoutUpright(button, viewport.width - margin - halfButton - index * buttonSize, cornerY)
+        }
+        // Center the transport controls in display axes, leaving room for both the corners and timeline.
+        val lastCenter = (playbackBottom - halfButton - dp(4)).coerceAtLeast(halfButton)
+        val firstCenter = minOf(rowTop + buttonSize + halfButton + dp(4), lastCenter)
+        val playbackY = (viewport.height / 2f).coerceIn(firstCenter, lastCenter)
+        val spacing = minOf(viewport.width * 0.23f, dp(96).toFloat()).coerceAtLeast(buttonSize)
+        playbackButtons.forEachIndexed { index, button ->
+            layoutUpright(button, cx + (index - 1) * spacing, playbackY)
+        }
     }
 
     private fun layoutUpright(view: View, cx: Float, cy: Float) {
@@ -400,6 +420,16 @@ internal class ControlAreaVideoView(
         }.onFailure { NeXtepLog.warn("control_video", "Video playback request failed", it) }
     }
 
+    private fun skipPlayback(previous: Boolean) {
+        val supported = if (previous) state.canSkipPrevious else state.canSkipNext
+        if (!canShowControls() || !supported) return
+        val command = if (previous) ControlAreaVideoContract.COMMAND_PREVIOUS else ControlAreaVideoContract.COMMAND_NEXT
+        runCatching {
+            ControlAreaVideoContract.sendCommand(context, session, command, state.sourceId,
+                mediaSessionToken = state.mediaSessionToken)
+        }.onFailure { NeXtepLog.warn("control_video", "Video episode change request failed", it) }
+    }
+
     private fun closeVideo() {
         if (!canShowControls()) return
         runCatching {
@@ -478,7 +508,7 @@ internal class ControlAreaVideoView(
                 (surfaceView.width + dp(60)) / 2, surfaceView.height)).clip
         nativeRegion.op(Rect(bounds.left + strip.left, bounds.top + strip.top,
             bounds.left + strip.right, bounds.top + strip.bottom), Region.Op.DIFFERENCE)
-        for (control in listOf(videoControls, controlsButton, progressControls)) {
+        for (control in overlayButtons + listOf(controlsButton, progressControls)) {
             val controlBounds = Rect()
             if (control.visibility == VISIBLE && control.getGlobalVisibleRect(controlBounds)) {
                 nativeRegion.op(controlBounds, Region.Op.DIFFERENCE)
@@ -568,6 +598,7 @@ internal class ControlAreaVideoView(
     fun setPanelRotation(rotationDegrees: Float) {
         if (panelRotation == rotationDegrees) return
         panelRotation = rotationDegrees
+        requestLayout()
         if (hostSurface != null && !updateHostGeometry()) publishHost(active = false)
         refreshHost()
     }
@@ -772,6 +803,14 @@ internal class ControlAreaVideoView(
         })
         playbackButton.isEnabled = state.canControlPlayback
         playbackButton.alpha = if (state.canControlPlayback) 1f else 0.4f
+        previousButton.contentDescription = AppLanguage.string(context, R.string.control_video_previous)
+        previousButton.tooltipText = previousButton.contentDescription
+        previousButton.isEnabled = state.canSkipPrevious
+        previousButton.alpha = if (state.canSkipPrevious) 1f else 0.4f
+        nextButton.contentDescription = AppLanguage.string(context, R.string.control_video_next)
+        nextButton.tooltipText = nextButton.contentDescription
+        nextButton.isEnabled = state.canSkipNext
+        nextButton.alpha = if (state.canSkipNext) 1f else 0.4f
         hintView.text = AppLanguage.string(context, when {
             state.reason == "secure" -> R.string.control_video_secure
             state.reason == "unsupported" -> R.string.control_video_unsupported
@@ -783,12 +822,14 @@ internal class ControlAreaVideoView(
         surfaceView.alpha = if (state.embedded) 1f else 0f
         emptyContent.visibility = if (state.embedded) GONE else VISIBLE
         val canShow = canShowControls()
-        returnToAppButton.visibility = if (canShow && state.canReturnToApp) VISIBLE else GONE
         if (!canShow) {
             controlsVisible = false
             mainHandler.removeCallbacks(hideControls)
         }
-        videoControls.visibility = if (controlsVisible) VISIBLE else GONE
+        for (button in overlayButtons) {
+            val available = button !== returnToAppButton || state.canReturnToApp
+            button.visibility = if (controlsVisible && available) VISIBLE else GONE
+        }
         progressControls.bind(state)
         val showProgress = canShow && controlsVisible && state.hasPlaybackProgress
         progressControls.visibility = if (showProgress) VISIBLE else GONE

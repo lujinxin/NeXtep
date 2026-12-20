@@ -1100,9 +1100,17 @@ class NeXtepWindowController(
             WorkspaceWallpaperBackdrop.crop(wallpaperBitmap, panel.controlLeft, panel.controlTop,
                 frostStrength, wallpaperRotation, panel.displayRotation),
         )
-        topAppStrip?.setMonitorWallpaperLight(WorkspaceWallpaperBackdrop.isLight(
+        val light = WorkspaceWallpaperBackdrop.isLight(
             wallpaperBitmap, panel.controlLeft, panel.controlTop, panel.controlWidth, panel.controlHeight,
-        ))
+        )
+        topAppStrip?.setMonitorWallpaperLight(light)
+        // The glass renderer supplies its own blur and refraction, as the
+        // settings tab bar does. Give it the aligned, unblurred wallpaper crop.
+        val glassBackdrop = wallpaperBitmap?.let {
+            WorkspaceWallpaperBackdrop.crop(it, panel.controlLeft, panel.controlTop,
+                0, wallpaperRotation, panel.displayRotation)
+        }
+        controlAreaPager?.onWallpaperBackdropChanged(light, glassBackdrop)
         applySidebarBackdrop(geometry)
     }
 

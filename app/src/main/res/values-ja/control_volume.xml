@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="control_page_volume">アプリ音量</string>
+    <string name="control_volume_loading">アプリの音量を読み込み中…</string>
+    <string name="control_volume_empty">メディアを再生中のアプリはありません</string>
+    <string name="control_volume_unavailable">この端末ではアプリの音量を取得できません</string>
+    <string name="control_volume_player_unavailable">音量を調整できません</string>
+    <string name="control_volume_app">%1$s の音量</string>
+    <string name="control_volume_mute">%1$s をミュート</string>
+    <string name="control_volume_unmute">%1$s のミュートを解除</string>
+</resources>

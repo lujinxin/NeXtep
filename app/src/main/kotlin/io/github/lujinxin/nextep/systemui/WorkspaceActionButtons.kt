@@ -15,6 +15,8 @@ import android.widget.RadioButton
 import androidx.core.graphics.ColorUtils
 import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.config.AppLanguage
+import io.github.lujinxin.nextep.launcher.LauncherPackageResolver
+import io.github.lujinxin.nextep.trigger.TriggerBroadcastContract
 import io.github.lujinxin.nextep.workspace.SidebarButtonLayout
 import io.github.lujinxin.nextep.workspace.SidebarSide
 import kotlin.math.abs
@@ -25,8 +27,11 @@ internal class SidebarSelector(
     context: Context,
     onSideRequested: (SidebarSide) -> Unit,
 ) : LinearLayout(context) {
-    private val leftButton = SideButton(context, SidebarSide.LEFT)
-    private val rightButton = SideButton(context, SidebarSide.RIGHT)
+    private val useDividedDiagram = LauncherPackageResolver.usesFrameworkHooks(
+        TriggerBroadcastContract.resolveHomePackage(context),
+    )
+    private val leftButton = SideButton(context, SidebarSide.LEFT, useDividedDiagram)
+    private val rightButton = SideButton(context, SidebarSide.RIGHT, useDividedDiagram)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var position = 0f
     private val slide = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -99,12 +104,26 @@ internal class SidebarSelector(
         canvas.restoreToCount(save)
     }
 
-    private class SideButton(context: Context, side: SidebarSide) :
-        WorkspaceIconButton(context, stroke = 1.8f, iconSize = 22f, offsetX = 1.5f) {
+    private class SideButton(
+        context: Context,
+        side: SidebarSide,
+        private val useDividedDiagram: Boolean,
+    ) : WorkspaceIconButton(context, stroke = 1.8f, iconSize = 22f, offsetX = 1.5f) {
+        private val railOnRight = SidebarButtonLayout.sideInPanel(side) == SidebarSide.RIGHT
+
         init {
-            if (SidebarButtonLayout.sideInPanel(side) == SidebarSide.RIGHT) scaleX = -1f
-            outline.addRoundRect(2.4f, 3.9f, 21.6f, 20.1f, 3.4f, 3.4f, Path.Direction.CW)
-            fill.addRoundRect(5f, 6.55f, 8.9f, 17.45f, 1.3f, 1.3f, Path.Direction.CW)
+            if (!useDividedDiagram) {
+                if (railOnRight) scaleX = -1f
+                outline.addRoundRect(2.4f, 3.9f, 21.6f, 20.1f, 3.4f, 3.4f, Path.Direction.CW)
+                fill.addRoundRect(5f, 6.55f, 8.9f, 17.45f, 1.3f, 1.3f, Path.Direction.CW)
+            }
+        }
+
+        override fun drawGlyph(canvas: Canvas, paint: Paint) {
+            if (!useDividedDiagram) return super.drawGlyph(canvas, paint)
+            canvas.drawRoundRect(2.4f, 3.9f, 21.6f, 20.1f, 3.4f, 3.4f, paint)
+            val dividerX = if (railOnRight) 15.5f else 8.5f
+            canvas.drawLine(dividerX, 4.5f, dividerX, 19.5f, paint)
         }
 
         fun setSelectionAmount(amount: Float) {
@@ -164,12 +183,16 @@ internal abstract class WorkspaceIconButton(
         canvas.translate(-12f, -12f)
         paint.color = tint
         paint.style = Paint.Style.STROKE
+        drawGlyph(canvas, paint)
+        canvas.restoreToCount(save)
+    }
+
+    protected open fun drawGlyph(canvas: Canvas, paint: Paint) {
         canvas.drawPath(outline, paint)
         if (!fill.isEmpty) {
             paint.style = Paint.Style.FILL
             canvas.drawPath(fill, paint)
         }
-        canvas.restoreToCount(save)
     }
 }
 

@@ -43,6 +43,7 @@ The project primarily targets **OnePlus PLK110**, previously verified on **Andro
 ### Workspace and layout
 
 - **Stock launcher:** keeps the ColorOS launcher without registering a replacement HOME app, with adaptations for launcher shortcut menus, desktop search, and the assistant panel.
+- **Experimental launcher support:** includes Xiaomi HyperOS (China and global launchers) and Honor MagicOS; compatibility may vary by device and system version.
 - **One main window and three live slots:** keep several app tasks visible together and move whole tasks between the main window and slots.
 - **Left and right layouts** — Tap either half of the translucent switch to move the sidebar. The slider shows the selected side, and the exit arrow follows it. Both layout buttons, Settings and Exit respond to a press with a slight change in size.
 - **Portrait and both landscape orientations:** keep the control area and three slots in their layout relative to the phone while the main app follows system rotation. The embedded video can follow the screen direction independently, without moving the control area or rebuilding the slot layout.
@@ -83,7 +84,7 @@ Drag text, images, or files from the main app onto an occupied slot to open the 
 - **App search** — Tap the magnifying glass to expand the search field and bring up the keyboard. As the field opens, icons shift and app names fade in. Search by app name or package name. Tap the close button to collapse the field. Hide the shortcut in **Settings → App strip**.
 - **Automatic ordering:** arrange app shortcuts by recent usage; this is the default mode.
 - **Manual ordering:** choose up to **36 apps**, remove shortcuts, and long-press selected entries to reorder them.
-- **System app clones:** show cloned apps in the app strip and manual selection list, with clone labels to distinguish them from the original apps.
+- **System app clones:** show cloned apps in the app strip and manual selection list, with clone labels to distinguish them from the original apps. On ColorOS, choosing a specific original or cloned app also reduces repeated clone-selection prompts.
 
 ### Gestures and app exclusions
 
@@ -103,7 +104,7 @@ The panel retains readings across screen lock and refreshes transfer rates short
 
 ### Control-area video
 
-The control area has **Tasks**, **Controls**, and **Video** pages. Supported floating video windows are detected and displayed automatically, with playback remaining in the source app. The supported sources are system picture-in-picture (PiP) and eligible app-provided floating video windows; OEM freeform windows and secure/protected video are not generally supported.
+The control area has four pages: **Tasks**, **Controls**, **Video**, and **App volume**. Supported floating video windows are detected and displayed automatically, with playback remaining in the source app. The supported sources are system picture-in-picture (PiP) and eligible app-provided floating video windows; OEM freeform windows and secure/protected video are not generally supported.
 
 1. Start playback in the source app and enable system PiP or the app's own floating video window.
 2. Open the workspace. With **Automatically capture floating video** enabled, a supported floating window moves into the **Video** page.
@@ -114,6 +115,7 @@ Tap the embedded video to show compact glass controls. They hide automatically a
 | Control | Behavior |
 |---------|----------|
 | Play / pause | Use the source app's media session or an available native player control. Availability depends on the player. |
+| Previous / next | Switch episodes or tracks when the source player supports these actions. |
 | Seek | Drag the progress slider when the player reports duration, playback position, and seek support. |
 | Return to playback in app | Return to the original player or expand system PiP. For supported Bilibili mini-players, this reopens the current video or live room. The button appears when the player provides a return action. |
 | Show full picture / Fill area | Default to uniform scaling with the complete picture centered in both axes. Choose fill explicitly to crop the edges and cover the area. |
@@ -129,6 +131,18 @@ Locking the device or closing the workspace restores the native window. A manual
 **Sharper Bilibili video (optional)**
 
 Select Bilibili (`tv.danmaku.bili`) in NeXtep's LSPosed scope and restart Bilibili. When its own mini-player is docked, NeXtep requests a larger rendering size to match the video panel. Releasing the window restores its original size. If the scope is off or the player cannot resize its video, NeXtep scales the original window as before. Your stream quality setting, system PiP and other apps are unaffected.
+
+### App volume
+
+Swipe left from **Video** to open **App volume**. The page displays apps that are playing audio or video, with a vertical liquid-glass volume slider above each app icon.
+
+| Control | Behavior |
+|---------|----------|
+| Adjust app volume | Drag the slider up or down to set the app's volume from 0% to 100%. |
+| Mute / restore | Tap an app icon to mute it or restore its last nonzero volume. |
+| Cloned apps | The original app and its system clones have separate volume controls. |
+
+Availability depends on the player's compatibility with Android's per-player volume control. The system media volume still applies.
 
 ### Energy monitoring and resource use
 

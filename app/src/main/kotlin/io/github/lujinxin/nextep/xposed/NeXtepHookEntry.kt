@@ -4,6 +4,8 @@ import android.util.Log
 import io.github.lujinxin.nextep.bilibili.BilibiliVideoWindowHook
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.launcher.ColorOsLauncherHook
+import io.github.lujinxin.nextep.launcher.FrameworkLauncherHook
+import io.github.lujinxin.nextep.launcher.LauncherPackageResolver
 import io.github.lujinxin.nextep.multiapp.OplusMultiAppHook
 import io.github.lujinxin.nextep.framework.TaskSurfaceCompat
 import io.github.lujinxin.nextep.safety.EmergencyDisable
@@ -74,6 +76,10 @@ class NeXtepHookEntry : XposedModule() {
 
         if (EmergencyDisable.isRequested() || !FeatureGate.LAUNCHER_TRANSFORM.defaultEnabled) return
 
-        ColorOsLauncherHook.install(this, packageName, param.defaultClassLoader)
+        if (LauncherPackageResolver.usesFrameworkHooks(packageName)) {
+            FrameworkLauncherHook.install(this)
+        } else {
+            ColorOsLauncherHook.install(this, packageName, param.defaultClassLoader)
+        }
     }
 }

@@ -26,13 +26,21 @@ object LauncherRuntime {
     private val systemUiReceiverRegistered = AtomicBoolean(false)
 
     fun onHomeResumed(activity: Activity) {
-        if (!LauncherPackageResolver.isWorkspaceSurface(activity)) return
-        LauncherNightIconHook.observe(activity)
+        if (!LauncherPackageResolver.isWorkspaceActivity(activity)) return
+        if (LauncherPackageResolver.usesFrameworkHooks(activity.packageName)) {
+            NeXtepLog.info("framework_launcher_lifecycle", "Workspace surface resumed ${activity.componentName}")
+        } else {
+            LauncherNightIconHook.observe(activity)
+        }
         LauncherTransformController.attach(activity)
         LauncherTransformController.setActive(
             SystemServerWorkspaceBridge.isWorkspaceActive(activity),
         )
-        registerControlReceiver(activity.applicationContext)
+        // A ROM can host standalone Recents in a second process. The HOME
+        // process remains the authority for ordered workspace control requests.
+        if (LauncherPackageResolver.isWorkspaceControlProcess(activity)) {
+            registerControlReceiver(activity.applicationContext)
+        }
         registerSystemUiReceiver(activity.applicationContext)
     }
 
@@ -72,6 +80,9 @@ object LauncherRuntime {
         ) {
             return false
         }
+        if (LauncherPackageResolver.usesFrameworkHooks(context.packageName) &&
+            (context !is Activity || !LauncherPackageResolver.isWorkspaceActivity(context))
+        ) return false
         val component = intent.component ?: context.packageManager.resolveActivity(intent, 0)
             ?.activityInfo
             ?.let { android.content.ComponentName(it.packageName, it.name) }
@@ -80,6 +91,7 @@ object LauncherRuntime {
             context.packageName, component.packageName, component.className,
         )
         if (!redirect) return false
+        val userId = TaskInfoCompat.userIdentifier(targetUser)?.takeIf { it >= 0 } ?: return false
 
         return runCatching {
             context.sendBroadcast(
@@ -90,7 +102,7 @@ object LauncherRuntime {
                         .putExtra(TriggerBroadcastContract.EXTRA_TARGET_USER, targetUser)
                         .putExtra(
                             TriggerBroadcastContract.EXTRA_TARGET_USER_ID,
-                            TaskInfoCompat.userIdentifier(targetUser) ?: 0,
+                            userId,
                         )
                         .putExtra(
                             TriggerBroadcastContract.EXTRA_BYPASS_MULTI_APP_CHOOSER,
@@ -100,7 +112,7 @@ object LauncherRuntime {
             )
             NeXtepLog.info(
                 "launcher_redirect",
-                "Redirected component=$component to SystemUI workspace",
+                "Redirected component=$component user=$userId to SystemUI workspace",
             )
             true
         }.getOrElse { error ->

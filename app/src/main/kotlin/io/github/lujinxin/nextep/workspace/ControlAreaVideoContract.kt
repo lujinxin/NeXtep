@@ -24,6 +24,8 @@ internal object ControlAreaVideoContract {
     const val COMMAND_PLAY = "play"
     const val COMMAND_PAUSE = "pause"
     const val COMMAND_TOGGLE_PLAYBACK = "toggle_playback"
+    const val COMMAND_PREVIOUS = "previous"
+    const val COMMAND_NEXT = "next"
     const val COMMAND_CLOSE = "close"
     const val COMMAND_SEEK = "seek"
     const val COMMAND_FULLSCREEN = "fullscreen"
@@ -80,7 +82,7 @@ internal object ControlAreaVideoContract {
         mediaId: String? = null,
     ) {
         require(command in setOf(COMMAND_CAPTURE, COMMAND_RELEASE, COMMAND_PLAY, COMMAND_PAUSE,
-            COMMAND_TOGGLE_PLAYBACK, COMMAND_CLOSE, COMMAND_SEEK, COMMAND_FULLSCREEN))
+            COMMAND_TOGGLE_PLAYBACK, COMMAND_PREVIOUS, COMMAND_NEXT, COMMAND_CLOSE, COMMAND_SEEK, COMMAND_FULLSCREEN))
         require(command != COMMAND_SEEK || (positionMs >= 0L && durationMs > 0L && mediaSessionToken != null))
         context.sendBroadcast(request(context, session, ACTION_COMMAND)
             .putExtra(EXTRA_COMMAND, command)
@@ -111,6 +113,8 @@ internal object ControlAreaVideoContract {
             releaseToken = intent.extras?.getBinder("release_token"),
             playing = intent.getBooleanExtra("playing", true),
             canControlPlayback = intent.getBooleanExtra("can_control_playback", false),
+            canSkipPrevious = intent.getBooleanExtra("can_skip_previous", false),
+            canSkipNext = intent.getBooleanExtra("can_skip_next", false),
             playbackToggleOnly = intent.getBooleanExtra("playback_toggle_only", false),
             nativeInput = intent.getBooleanExtra(EXTRA_NATIVE_INPUT, false),
             sourceWidth = intent.getIntExtra("source_width", 0),
@@ -148,6 +152,8 @@ internal object ControlAreaVideoContract {
             .putExtra("reason", state.reason)
             .putExtra("playing", state.playing)
             .putExtra("can_control_playback", state.canControlPlayback)
+            .putExtra("can_skip_previous", state.canSkipPrevious)
+            .putExtra("can_skip_next", state.canSkipNext)
             .putExtra("playback_toggle_only", state.playbackToggleOnly)
             .putExtra(EXTRA_NATIVE_INPUT, state.nativeInput)
             .putExtra("source_width", state.sourceWidth)
@@ -236,6 +242,8 @@ internal data class ControlAreaVideoState(
     val releaseToken: IBinder? = null,
     val playing: Boolean = true,
     val canControlPlayback: Boolean = false,
+    val canSkipPrevious: Boolean = false,
+    val canSkipNext: Boolean = false,
     val playbackToggleOnly: Boolean = false,
     val nativeInput: Boolean = false,
     val sourceWidth: Int = 0,

@@ -3,9 +3,13 @@ package io.github.lujinxin.nextep.launcher
 import android.app.Activity
 import android.app.Instrumentation
 import android.appwidget.AppWidgetHostView
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.content.res.Configuration
+import android.graphics.Rect
+import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -26,6 +30,7 @@ object ColorOsLauncherHook {
             HookGuard.run("launcher_night_icon") { LauncherNightIconHook.install(module) }
             HookGuard.run("launcher_live_recents_card") { ColorOsRecentsCardHook.install(module, classLoader) }
             HookGuard.run("launcher_recents_card_touch") { ColorOsRecentsTouchHook.install(module, classLoader) }
+            HookGuard.run("launcher_main_activity") { installMainActivityHook(module) }
         }
         HookGuard.run("launcher_menu_geometry") { LauncherMenuGeometryController.install(module, classLoader) }
         HookGuard.run("launcher_shortcut_menu") {
@@ -199,6 +204,29 @@ object ColorOsLauncherHook {
         }
     }
 
+    private fun installMainActivityHook(module: XposedModule) {
+        val contextField = LauncherApps::class.java.getDeclaredField("mContext").apply { isAccessible = true }
+        val method = LauncherApps::class.java.getMethod(
+            "startMainActivity", ComponentName::class.java, UserHandle::class.java,
+            Rect::class.java, Bundle::class.java,
+        )
+        module.hook(method).intercept(object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val context = runCatching { contextField.get(chain.thisObject) as? Context }.getOrNull()
+                    ?: return chain.proceed()
+                val component = chain.args.getOrNull(0) as? ComponentName ?: return chain.proceed()
+                val user = chain.args.getOrNull(1) as? UserHandle ?: return chain.proceed()
+                // ColorOS can use LauncherApps directly, outside Instrumentation.execStartActivity.
+                val intent = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(component)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                    .apply { sourceBounds = chain.args.getOrNull(2) as? Rect }
+                return if (LauncherRuntime.redirectActivityLaunch(context, intent, user)) null else chain.proceed()
+            }
+        })
+    }
+
     private fun installAssistantWindowHooks(module: XposedModule) {
         HookGuard.run("assistant_attach_hook") {
             val onAttachedToWindow = View::class.java.getDeclaredMethod("onAttachedToWindow")
@@ -309,7 +337,7 @@ class LauncherLifecycleHooker(private val module: XposedModule) : XposedInterfac
     }
 
     private fun installConfigurationHook(activity: Activity) {
-        if (!LauncherPackageResolver.isWorkspaceSurface(activity)) return
+        if (!LauncherPackageResolver.isWorkspaceActivity(activity)) return
         // ColorOS changes its grid/device profile before calling Activity.super.
         // Resolve the actual override, including inherited OEM implementations,
         // before onHomeResumed can apply our first transform to this Activity.
@@ -330,7 +358,10 @@ class LauncherLifecycleHooker(private val module: XposedModule) : XposedInterfac
     }
 }
 
-private class LauncherTouchHooker(private val fromGestureProxy: Boolean = false) : XposedInterface.Hooker {
+internal class LauncherTouchHooker(
+    private val fromGestureProxy: Boolean = false,
+    private val trackColorOsRecents: Boolean = true,
+) : XposedInterface.Hooker {
     override fun intercept(chain: XposedInterface.Chain): Any? {
         val view = chain.thisObject as? View ?: return chain.proceed()
         val event = chain.getArg(0) as? MotionEvent ?: return chain.proceed()
@@ -344,7 +375,7 @@ private class LauncherTouchHooker(private val fromGestureProxy: Boolean = false)
             mappedEvent.transform(inverse)
             val args = chain.args.toTypedArray()
             args[0] = mappedEvent
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (trackColorOsRecents && event.actionMasked == MotionEvent.ACTION_DOWN) {
                 ColorOsRecentsTouchHook.withScreenDown(event) { chain.proceed(args) }
             } else chain.proceed(args)
         } finally {
