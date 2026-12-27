@@ -1,32 +1,17 @@
 package io.github.lujinxin.nextep.systemui
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorFilter
-import android.graphics.LinearGradient
-import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PixelFormat
-import android.graphics.Rect
-import android.graphics.RectF
-import android.graphics.Shader
-import android.graphics.SweepGradient
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.LayerDrawable
-import android.graphics.drawable.RippleDrawable
+import android.view.MotionEvent
 import android.view.View
-import android.view.WindowManager
 import android.widget.Button
-import io.github.lujinxin.nextep.logging.NeXtepLog
-import java.util.function.Consumer
 import kotlin.math.roundToInt
 
-/** Compositor-backed glass over live video, with no frame copies or video texture sampling. */
+/** The shared Qyin lens on the video and app control pages. */
 internal class VideoGlassButton(context: Context, initialIcon: Icon) : View(context) {
     enum class Icon { PREVIOUS, PLAY, PAUSE, PLAY_PAUSE, NEXT, FIT, FILL, RETURN, CLOSE, MORE, OPEN_PLAYER }
 
@@ -40,18 +25,10 @@ internal class VideoGlassButton(context: Context, initialIcon: Icon) : View(cont
         strokeJoin = Paint.Join.ROUND
     }
     private var icon = initialIcon
-    private val windowManager = context.getSystemService(WindowManager::class.java)
-    private val material = VideoGlassMaterial(density)
-    private var nativeBlur: Drawable? = null
-    private var blurEnabled = false
-    private var observingBlur = false
-    private var blurFailureReported = false
-    private val blurChanged = Consumer<Boolean> { enabled ->
-        if (blurEnabled != enabled) {
-            blurEnabled = enabled
-            rebuildBackground()
-        }
-    }
+    private val material = WorkspaceGlassDrawable(
+        density, material = if (initialIcon == Icon.PAUSE || initialIcon == Icon.PLAY) 0.1f else 0.14f,
+        primary = initialIcon == Icon.PAUSE || initialIcon == Icon.PLAY,
+    )
 
     init {
         minimumWidth = dp(48)
@@ -59,7 +36,16 @@ internal class VideoGlassButton(context: Context, initialIcon: Icon) : View(cont
         isClickable = true
         isFocusable = true
         updateGlyph()
-        rebuildBackground()
+        // A 36dp glass circle keeps a full 48dp touch target.
+        background = InsetDrawable(material, dp(6))
+    }
+
+    fun setGlassBackdrop(backdrop: WorkspaceSceneBackdrop) {
+        material.setScene(backdrop.sourceFor(this))
+    }
+
+    fun releaseGlassBackdrop() {
+        material.releaseScene()
     }
 
     fun setIcon(value: Icon) {
@@ -154,7 +140,8 @@ internal class VideoGlassButton(context: Context, initialIcon: Icon) : View(cont
         val size = minOf(dp(20).toFloat(), width.toFloat(), height.toFloat())
         if (size <= 0f) return
         val save = canvas.save()
-        canvas.translate((width - size) / 2f, (height - size) / 2f)
+        canvas.translate((width - size) / 2f + material.contentOffsetX, (height - size) / 2f + material.contentOffsetY)
+        canvas.scale(material.contentScale, material.contentScale, size / 2f, size / 2f)
         canvas.scale(size / 24f, size / 24f)
         glyphPaint.style = Paint.Style.FILL
         canvas.drawPath(glyph, glyphPaint)
@@ -163,134 +150,19 @@ internal class VideoGlassButton(context: Context, initialIcon: Icon) : View(cont
         canvas.restoreToCount(save)
     }
 
-    override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        runCatching {
-            blurEnabled = windowManager?.isCrossWindowBlurEnabled == true
-            windowManager?.addCrossWindowBlurEnabledListener(context.mainExecutor, blurChanged)
-            observingBlur = windowManager != null
-        }.onFailure { reportBlurFailure(it) }
-        // ViewRoot and its hardware renderer are available after attachment.
-        post { if (isAttachedToWindow) rebuildBackground() }
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        // A tooltip can still consume touches while a non-clickable button fades.
+        if (!isClickable && event.actionMasked == MotionEvent.ACTION_DOWN) return false
+        return super.onTouchEvent(event)
     }
 
+    override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+
     override fun onDetachedFromWindow() {
-        if (observingBlur) {
-            runCatching { windowManager?.removeCrossWindowBlurEnabledListener(blurChanged) }
-            observingBlur = false
-        }
-        clearNativeBlur()
+        material.releaseScene()
+        material.jumpToCurrentState()
         super.onDetachedFromWindow()
     }
 
-    private fun rebuildBackground() {
-        clearNativeBlur()
-        val backdrop = if (blurEnabled && isAttachedToWindow && isHardwareAccelerated) {
-            runCatching {
-                val root = View::class.java.getMethod("getViewRootImpl").invoke(this)
-                    ?: return@runCatching null
-                val drawable = root.javaClass.getMethod("createBackgroundBlurDrawable")
-                    .invoke(root) as? Drawable ?: return@runCatching null
-                // Keep a reference before configuration so a partial failure also removes its region.
-                nativeBlur = drawable
-                drawable.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
-                    .invoke(drawable, dp(12))
-                drawable.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType)
-                    .invoke(drawable, 18f * density)
-                drawable
-            }.onFailure {
-                clearNativeBlur()
-                reportBlurFailure(it)
-            }.getOrNull()
-        } else null
-        val layers = if (backdrop == null) material else LayerDrawable(arrayOf(backdrop, material))
-        val mask = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 18f * density
-            setColor(Color.WHITE)
-        }
-        val ripple = RippleDrawable(ColorStateList.valueOf(Color.argb(48, 255, 255, 255)), layers, mask)
-        // A compact 36dp glass circle keeps a full 48dp touch target.
-        background = InsetDrawable(ripple, dp(6), dp(6), dp(6), dp(6))
-    }
-
-    private fun clearNativeBlur() {
-        nativeBlur?.let { drawable ->
-            drawable.setVisible(false, false)
-            runCatching {
-                drawable.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
-                    .invoke(drawable, 0)
-            }
-        }
-        nativeBlur = null
-    }
-
-    private fun reportBlurFailure(error: Throwable) {
-        if (blurFailureReported) return
-        blurFailureReported = true
-        NeXtepLog.warn("control_video_glass", "Native background blur unavailable; keeping translucent glass", error)
-    }
-
     private fun dp(value: Int) = (value * density).roundToInt()
-}
-
-/** Neutral tint, curved highlights and a fine refractive rim also work when blur is disabled. */
-internal class VideoGlassMaterial(private val density: Float) : Drawable() {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val frame = RectF()
-    private val rimFrame = RectF()
-    private var sheen: Shader? = null
-    private var rim: Shader? = null
-    private var opacity = 255
-
-    override fun onBoundsChange(bounds: Rect) {
-        frame.set(bounds)
-        rimFrame.set(frame)
-        rimFrame.inset(density * 0.4f, density * 0.4f)
-        if (bounds.isEmpty) return
-        sheen = LinearGradient(frame.left, frame.top, frame.left, frame.bottom,
-            intArrayOf(Color.argb(72, 255, 255, 255), Color.argb(10, 255, 255, 255), Color.argb(22, 0, 0, 0)),
-            floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP)
-        rim = SweepGradient(frame.centerX(), frame.centerY(),
-            intArrayOf(Color.argb(45, 255, 255, 255), Color.argb(185, 255, 255, 255),
-                Color.argb(38, 255, 255, 255), Color.argb(150, 255, 255, 255), Color.argb(45, 255, 255, 255)),
-            floatArrayOf(0f, 0.2f, 0.47f, 0.72f, 1f))
-    }
-
-    override fun draw(canvas: Canvas) {
-        if (frame.isEmpty) return
-        val radius = frame.height() / 2f
-        paint.style = Paint.Style.FILL
-        paint.shader = null
-        paint.color = Color.argb(68 * opacity / 255, 20, 24, 31)
-        canvas.drawRoundRect(frame, radius, radius, paint)
-        paint.color = Color.WHITE
-        paint.alpha = opacity
-        paint.shader = sheen
-        canvas.drawRoundRect(frame, radius, radius, paint)
-        paint.shader = rim
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = density * 0.8f
-        canvas.drawRoundRect(rimFrame, radius, radius, paint)
-        paint.shader = null
-    }
-
-    override fun getOutline(outline: Outline) {
-        outline.setRoundRect(bounds, bounds.height() / 2f)
-    }
-
-    override fun setAlpha(alpha: Int) {
-        opacity = alpha.coerceIn(0, 255)
-        invalidateSelf()
-    }
-
-    override fun setColorFilter(colorFilter: ColorFilter?) {
-        paint.colorFilter = colorFilter
-        invalidateSelf()
-    }
-
-    @Deprecated("Deprecated in Android")
-    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

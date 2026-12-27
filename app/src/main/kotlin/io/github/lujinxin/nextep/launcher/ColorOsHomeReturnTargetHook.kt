@@ -92,7 +92,7 @@ internal object ColorOsHomeReturnTargetHook {
         module.hook(targetBounds).intercept(object : XposedInterface.Hooker {
             override fun intercept(chain: XposedInterface.Chain): Any? {
                 val bounds = chain.proceed() as? RectF ?: return null
-                if (bounds.isEmpty || !LauncherTransformController.canUseWorkspaceAnimations()) return bounds
+                if (bounds.isEmpty || !LauncherTransformController.isActive()) return bounds
 
                 return runCatching {
                     val source = targetView.invoke(chain.thisObject) as? View ?: return@runCatching null
@@ -281,8 +281,9 @@ internal object ColorOsHomeReturnTargetHook {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val source = chain.getArg(viewIndex) as? View ?: return chain.proceed()
                     val anchor = iconAnchor(source) ?: return chain.proceed()
-                    if ((previewsOnly && anchor === source) ||
-                        !LauncherTransformController.canUseWorkspaceAnimations(anchor.rootView)
+                    if (!LauncherTransformController.isActive()) return chain.proceed()
+                    if (previewsOnly && (anchor === source ||
+                            !LauncherTransformController.canUseWorkspaceAnimations(anchor.rootView))
                     ) return chain.proceed()
 
                     val previous = activeTarget.get()
@@ -312,20 +313,28 @@ internal object ColorOsHomeReturnTargetHook {
         source: View, bounds: RectF, dragLayerType: Class<*>, swipeFactory: Any? = null,
     ): RectF? {
         if (bounds.isEmpty) return null
-        val transform = iconTransform(source, dragLayerType) ?: return null
+        if (swipeFactory != null) mappedHomeFactories.remove(swipeFactory)
+        val stableViewport = LauncherTransformController.canUseWorkspaceAnimations(source.rootView)
+        val transform = iconTransform(source, dragLayerType, stableViewport) ?: return null
         return RectF(
             transform.toDisplayX(bounds.left), transform.toDisplayY(bounds.top),
             transform.toDisplayX(bounds.right), transform.toDisplayY(bounds.bottom),
         ).takeUnless { it.isEmpty }?.also {
-            if (swipeFactory != null) mappedHomeFactories[swipeFactory] = transform
+            // A rotating app's gesture starts in different axes from its HOME icon.
+            if (swipeFactory != null && stableViewport) mappedHomeFactories[swipeFactory] = transform
         }
     }
 
-    private fun iconTransform(source: View, dragLayerType: Class<*>): LauncherHomeIconTransform? {
+    private fun iconTransform(
+        source: View,
+        dragLayerType: Class<*>,
+        stableViewport: Boolean = LauncherTransformController.canUseWorkspaceAnimations(source.rootView),
+    ): LauncherHomeIconTransform? {
         val decor = source.rootView
-        if (!source.isAttachedToWindow ||
-            !LauncherTransformController.canUseWorkspaceAnimations(decor)
-        ) return null
+        if (!source.isAttachedToWindow) return null
+        val portrait = if (stableViewport) null else {
+            LauncherTransformController.portraitHomeReturnGeometry(decor) ?: return null
+        }
 
         // ColorOS has already resolved the icon (including a folder preview slot)
         // in the launcher's outer drag layer. Keep that native rectangle intact.
@@ -347,6 +356,7 @@ internal object ColorOsHomeReturnTargetHook {
         // The drag layer itself is scaled around a pivot during return. Sampling
         // its live matrix bakes that intermediate scale and pivot into the spring's
         // endpoint. Only the workspace transform on the decor survives the handoff.
+        if (portrait != null) return LauncherHomeIconTransform.fromWorkspace(portrait, offsetX, offsetY)
         val toDisplay = Matrix()
         decor.transformMatrixToGlobal(toDisplay)
         toDisplay.preTranslate(offsetX, offsetY)

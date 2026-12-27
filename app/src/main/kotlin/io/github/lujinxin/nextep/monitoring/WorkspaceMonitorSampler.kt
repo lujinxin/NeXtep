@@ -8,6 +8,7 @@ import android.net.TrafficStats
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiInfo
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.HardwarePropertiesManager
@@ -18,6 +19,7 @@ import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
 import android.os.health.SystemHealthManager
+import androidx.annotation.RequiresApi
 import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.config.AppLanguage
 import io.github.lujinxin.nextep.monitoring.WorkspaceMetric.*
@@ -37,7 +39,10 @@ internal class WorkspaceMonitorSampler(
     private var previousRuntime: RuntimeSample? = null
     private var previousTraffic: TrafficSample? = null
     private val device = WorkspaceDeviceReadings(context)
-    private val gpuPower = GpuPowerMonitor(context, worker)
+    private val gpuPowerReader: (() -> Double?)? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            GpuPowerMonitor(context, worker)::read
+        } else null
     private var lastGpuTraceRequestMs = -5_000L
     private var tracedGpu: Double? = null
     private var tracedGpuAtMs = 0L
@@ -190,7 +195,7 @@ internal class WorkspaceMonitorSampler(
                     GPU_LOAD -> format(gpuLoad(), "%.0f%%")
                     GPU_FREQUENCY -> format(gpuFrequency(), "%.0f MHz")
                     GPU_TEMPERATURE -> format(device.temperature(HardwarePropertiesManager.DEVICE_TEMPERATURE_GPU), "%.1f °C") ?: noData
-                    GPU_POWER -> format(gpuPower.read(), "≈%.2f W")
+                    GPU_POWER -> if (gpuPowerReader == null) noData else format(gpuPowerReader(), "≈%.2f W")
                     MEMORY -> format(memoryLoad(), "%.0f%%")
                     FREE_STORAGE -> bytes(storage?.availableBytes, storageUnits = true) ?: noData
                     STORAGE_USAGE -> format(storage?.let {
@@ -330,6 +335,7 @@ internal class WorkspaceMonitorSampler(
     }
 }
 
+@RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
 private class GpuPowerMonitor(private val context: Context, private val worker: Executor) {
     private var monitor: PowerMonitor? = null
     private var enumerated = false

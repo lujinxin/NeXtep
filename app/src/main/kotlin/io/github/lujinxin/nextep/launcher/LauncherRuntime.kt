@@ -196,7 +196,13 @@ object LauncherRuntime {
                 AppLanguage.updateHostLanguage(intent.getStringExtra(RecentTaskSelectionContract.EXTRA_LANGUAGE_TAG).orEmpty())
                 val extras = Bundle()
                 resultCode = when (val selection = LauncherRecentTaskSelection.selection()) {
-                    RecentTaskSelection.NotVisible -> RecentTaskSelectionContract.RESULT_NOT_VISIBLE
+                    RecentTaskSelection.NotVisible -> {
+                        // The same package can have a second receiver outside the overview process.
+                        if (resultCode == RecentTaskSelectionContract.RESULT_SELECTED ||
+                            resultCode == RecentTaskSelectionContract.RESULT_UNAVAILABLE
+                        ) return
+                        RecentTaskSelectionContract.RESULT_NOT_VISIBLE
+                    }
                     is RecentTaskSelection.Selected -> {
                         extras.putInt(RecentTaskSelectionContract.EXTRA_TASK_ID, selection.task.taskId)
                         extras.putInt(RecentTaskSelectionContract.EXTRA_USER_ID, selection.task.userId)

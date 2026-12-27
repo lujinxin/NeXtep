@@ -1,5 +1,6 @@
 package io.github.lujinxin.nextep.systemui
 
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -7,7 +8,6 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Region
-import android.graphics.drawable.GradientDrawable
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
@@ -21,6 +21,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.accessibility.AccessibilityManager
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -33,9 +34,11 @@ import io.github.lujinxin.nextep.workspace.ControlAreaVideoGeometry
 import io.github.lujinxin.nextep.workspace.ControlAreaVideoState
 import io.github.lujinxin.nextep.workspace.WorkspaceControlMetrics
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /** A persistent rendering host. Switching pages never destroys or hides this SurfaceView. */
 internal class ControlAreaVideoView(
@@ -64,6 +67,11 @@ internal class ControlAreaVideoView(
     private var pageActive = false
     private var nativeInputAvailable = false
     private var controlsVisible = false
+    private var controlsReveal = 0f
+    private val controlsFade = ValueAnimator.ofFloat(0f, 1f).apply {
+        interpolator = PathInterpolator(0.2f, 0f, 0.2f, 1f)
+        addUpdateListener { applyControlsReveal(it.animatedValue as Float) }
+    }
     private val capturePolicy = ControlAreaVideoCapturePolicy()
     private var automaticCaptureEnabled = false
     private var automaticCaptureScheduled = false
@@ -85,6 +93,8 @@ internal class ControlAreaVideoView(
         override fun onSingleTapUp(event: MotionEvent) = performClick()
     })
     private val pageCrop = Rect()
+    private val videoScene = WorkspaceSceneBackdrop(this)
+    private val videoBackdrop = ControlAreaVideoBackdrop(videoScene, ::invalidateVideoGlass, ::releaseVideoGlass)
     private val surfaceMatrixMethod by lazy {
         SurfaceControl.Transaction::class.java.getMethod("setMatrix", SurfaceControl::class.java,
             Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
@@ -213,8 +223,10 @@ internal class ControlAreaVideoView(
         addView(surfaceView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(emptyContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         for (button in overlayButtons + controlsButton) {
+            button.setGlassBackdrop(videoScene)
             addView(button, LayoutParams(dp(48), dp(48)))
         }
+        progressControls.setGlassBackdrop(videoScene)
         addView(progressControls, LayoutParams(LayoutParams.MATCH_PARENT, dp(36)))
         renderState()
     }
@@ -225,7 +237,7 @@ internal class ControlAreaVideoView(
         val viewport = ControlAreaVideoGeometry.viewport(measuredWidth, measuredHeight, panelRotation,
             ControlAreaVideoGeometry.Clip(0, 0, measuredWidth, measuredHeight))
         val availableWidth = (viewport.width - dp(16)).coerceAtLeast(1)
-        if (controlsVisible) {
+        if (playbackButton.visibility == VISIBLE) {
             val cornerButtonCount = (leftButtons + rightButtons).count { it.visibility == VISIBLE }
             val buttonSize = minOf(dp(48), ((availableWidth - dp(8)) /
                 maxOf(cornerButtonCount, playbackButtons.size)).coerceAtLeast(1))
@@ -242,6 +254,7 @@ internal class ControlAreaVideoView(
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        updateVideoGlassSource()
         val viewport = videoViewport() ?: return
         val rowTop = dp(WorkspaceControlMetrics.STATUS_HEIGHT_DP - 4).toFloat()
         val margin = dp(8).toFloat()
@@ -258,7 +271,7 @@ internal class ControlAreaVideoView(
             layoutUpright(progressControls, cx, cy)
             playbackBottom = cy - halfProgress
         }
-        if (!controlsVisible) return
+        if (playbackButton.visibility != VISIBLE) return
 
         val buttonSize = playbackButton.measuredWidth.toFloat()
         val halfButton = buttonSize / 2f
@@ -508,7 +521,8 @@ internal class ControlAreaVideoView(
                 (surfaceView.width + dp(60)) / 2, surfaceView.height)).clip
         nativeRegion.op(Rect(bounds.left + strip.left, bounds.top + strip.top,
             bounds.left + strip.right, bounds.top + strip.bottom), Region.Op.DIFFERENCE)
-        for (control in overlayButtons + listOf(controlsButton, progressControls)) {
+        val touchTargets = if (controlsVisible) overlayButtons + progressControls else listOf(controlsButton)
+        for (control in touchTargets) {
             val controlBounds = Rect()
             if (control.visibility == VISIBLE && control.getGlobalVisibleRect(controlBounds)) {
                 nativeRegion.op(controlBounds, Region.Op.DIFFERENCE)
@@ -575,9 +589,11 @@ internal class ControlAreaVideoView(
     private fun canShowControls() = state.embedded && captureRequested && workspaceVisible && !locked && pageActive
 
     private fun setControlsVisible(visible: Boolean) {
-        controlsVisible = visible && canShowControls()
+        val show = visible && canShowControls()
+        val changed = controlsVisible != show
+        controlsVisible = show
         mainHandler.removeCallbacks(hideControls)
-        renderState()
+        renderState(animateControls = changed)
         if (controlsVisible) scheduleControlsHide()
         refreshHost()
     }
@@ -588,6 +604,93 @@ internal class ControlAreaVideoView(
         val accessibility = context.getSystemService(AccessibilityManager::class.java)
         val timeout = accessibility?.getRecommendedTimeoutMillis(3_000, AccessibilityManager.FLAG_CONTENT_CONTROLS) ?: 3_000
         mainHandler.postDelayed(hideControls, timeout.toLong())
+    }
+
+    private fun updateControlsReveal(canShow: Boolean, animate: Boolean) {
+        val target = if (controlsVisible) 1f else 0f
+        if (!canShow || !isLaidOut || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
+            controlsFade.cancel()
+            applyControlsReveal(target)
+            return
+        }
+        if (animate) {
+            controlsFade.cancel()
+            if (controlsReveal != target) {
+                // Retarget from the current frame if the user taps during the transition.
+                val fullDuration = if (controlsVisible) 170f else 140f
+                controlsFade.duration = (fullDuration * abs(target - controlsReveal)).roundToLong().coerceAtLeast(1L)
+                controlsFade.setFloatValues(controlsReveal, target)
+                controlsFade.start()
+            }
+        }
+        applyControlsReveal(controlsReveal)
+    }
+
+    private fun applyControlsReveal(reveal: Float) {
+        controlsReveal = reveal
+        val canShow = canShowControls()
+        // Keep fading controls laid out until their last frame. Input follows controlsVisible immediately.
+        val showOverlay = canShow && (controlsVisible || reveal > 0f)
+        for (button in overlayButtons) {
+            val available = button !== returnToAppButton || state.canReturnToApp
+            button.visibility = if (showOverlay && available) VISIBLE else GONE
+            button.alpha = reveal * if (button.isEnabled) 1f else 0.4f
+        }
+        playbackButton.scaleX = 0.95f + 0.05f * reveal
+        playbackButton.scaleY = playbackButton.scaleX
+        progressControls.visibility = if (showOverlay && state.hasPlaybackProgress) VISIBLE else GONE
+        progressControls.alpha = reveal
+
+        controlsButton.visibility = if (canShow && (!controlsVisible || reveal < 1f)) VISIBLE else GONE
+        controlsButton.alpha = 1f - reveal
+        updateVideoGlassSource()
+    }
+
+    private fun updateVideoGlassSource() {
+        val viewport = videoViewport()
+        val layer = hostSurface
+        if (!isAttachedToWindow || !isHardwareAccelerated || !surfaceReady || !canShowControls() ||
+            state.sourceId == 0L || state.reason == "secure" || layer == null || !layer.isValid ||
+            viewport == null || viewport.clip.isEmpty) {
+            videoBackdrop.update(null)
+            return
+        }
+        val clip = viewport.clip
+        val picture = Rect(clip.left, clip.top, clip.right, clip.bottom)
+        if (state.sourceWidth > 0 && state.sourceHeight > 0) {
+            val placement = ControlAreaVideoGeometry.place(
+                state.sourceWidth, state.sourceHeight, viewport.width, viewport.height, fillViewport,
+            )
+            // Crop to the same fitted picture as the video dock. Outside it the glass shows the actual wallpaper through.
+            if (!picture.intersect(
+                    ceil(placement.left).toInt(), ceil(placement.top).toInt(),
+                    floor(placement.left + state.sourceWidth * placement.scale).toInt(),
+                    floor(placement.top + state.sourceHeight * placement.scale).toInt(),
+                )) {
+                videoBackdrop.update(null)
+                return
+            }
+        }
+        videoBackdrop.update(
+            ControlAreaVideoBackdrop.Source(
+                layer, state.sourceId, picture, panelRotation,
+                surfaceView.left, surfaceView.top, surfaceView.width, surfaceView.height, fillViewport,
+            ),
+            playing = state.playing,
+            revision = state.positionUpdatedAt,
+        )
+    }
+
+    private fun invalidateVideoGlass() {
+        overlayButtons.forEach { if (it.visibility == VISIBLE) it.invalidate() }
+        if (controlsButton.visibility == VISIBLE) controlsButton.invalidate()
+        if (progressControls.visibility == VISIBLE) progressControls.invalidateGlassBackdrop()
+    }
+
+    private fun releaseVideoGlass() {
+        overlayButtons.forEach { it.releaseGlassBackdrop() }
+        controlsButton.releaseGlassBackdrop()
+        progressControls.releaseGlassBackdrop()
     }
 
     /** Reconfigure after layout so the remote leash fits the current local viewport. */
@@ -663,6 +766,7 @@ internal class ControlAreaVideoView(
                 controlsVisible = controlsVisible,
             )
         }.onFailure { NeXtepLog.warn("control_video", "Video host publication failed", it) }
+        updateVideoGlassSource()
         if (hostActive) scheduleAutomaticCapture() else cancelAutomaticCapture()
     }
 
@@ -780,7 +884,7 @@ internal class ControlAreaVideoView(
         mainHandler.post { onStateChanged(state) }
     }
 
-    private fun renderState() {
+    private fun renderState(animateControls: Boolean = false) {
         titleView.text = AppLanguage.string(context, R.string.control_video_title)
         captureButton.text = AppLanguage.string(context, R.string.control_video_capture)
         releaseButton.contentDescription = AppLanguage.string(context, R.string.control_video_release)
@@ -802,15 +906,12 @@ internal class ControlAreaVideoView(
             else -> R.string.media_play
         })
         playbackButton.isEnabled = state.canControlPlayback
-        playbackButton.alpha = if (state.canControlPlayback) 1f else 0.4f
         previousButton.contentDescription = AppLanguage.string(context, R.string.control_video_previous)
         previousButton.tooltipText = previousButton.contentDescription
         previousButton.isEnabled = state.canSkipPrevious
-        previousButton.alpha = if (state.canSkipPrevious) 1f else 0.4f
         nextButton.contentDescription = AppLanguage.string(context, R.string.control_video_next)
         nextButton.tooltipText = nextButton.contentDescription
         nextButton.isEnabled = state.canSkipNext
-        nextButton.alpha = if (state.canSkipNext) 1f else 0.4f
         hintView.text = AppLanguage.string(context, when {
             state.reason == "secure" -> R.string.control_video_secure
             state.reason == "unsupported" -> R.string.control_video_unsupported
@@ -827,14 +928,22 @@ internal class ControlAreaVideoView(
             mainHandler.removeCallbacks(hideControls)
         }
         for (button in overlayButtons) {
-            val available = button !== returnToAppButton || state.canReturnToApp
-            button.visibility = if (controlsVisible && available) VISIBLE else GONE
+            val interactive = controlsVisible && (button !== returnToAppButton || state.canReturnToApp)
+            button.isClickable = interactive
+            button.isFocusable = interactive
+            button.importantForAccessibility = if (interactive) IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         progressControls.bind(state)
-        val showProgress = canShow && controlsVisible && state.hasPlaybackProgress
-        progressControls.visibility = if (showProgress) VISIBLE else GONE
+        val showProgress = controlsVisible && state.hasPlaybackProgress
         progressControls.setControlsActive(showProgress)
-        controlsButton.visibility = if (canShow && !controlsVisible) VISIBLE else GONE
+        progressControls.importantForAccessibility = if (showProgress) IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        controlsButton.isClickable = canShow && !controlsVisible
+        controlsButton.isFocusable = controlsButton.isClickable
+        controlsButton.importantForAccessibility = if (controlsButton.isClickable) IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            else IMPORTANT_FOR_ACCESSIBILITY_NO
+        updateControlsReveal(canShow, animateControls)
         controlsButton.contentDescription = AppLanguage.string(context, R.string.control_video_show_controls)
         controlsButton.tooltipText = controlsButton.contentDescription
         // Recompute the window's touch hole after source geometry or control visibility changes.
@@ -852,11 +961,8 @@ internal class ControlAreaVideoView(
         setTextColor(Color.WHITE)
         gravity = Gravity.CENTER
         setPadding(dp(12), 0, dp(12), 0)
-        background = GradientDrawable().apply {
-            setColor(Color.argb(215, 35, 54, 71))
-            cornerRadius = dp(18).toFloat()
-            setStroke(dp(1), Color.argb(90, 219, 233, 244))
-        }
+        background = WorkspaceGlassDrawable(resources.displayMetrics.density,
+            wallpaper = WorkspaceGlassWallpaper(this), animateGeometry = false)
         isClickable = true
         isFocusable = true
         minHeight = dp(36)

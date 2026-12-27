@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -27,6 +28,9 @@ import java.util.concurrent.ConcurrentHashMap
  * matching the reference OneStep implementation and avoiding ColorOS freeform re-layout.
  */
 object TaskSurfaceCompat {
+    internal val isHonorDevice = Build.BRAND.equals("HONOR", ignoreCase = true) ||
+        Build.MANUFACTURER.equals("HONOR", ignoreCase = true)
+
     private data class SurfaceFrame(
         val scaleX: Float,
         val scaleY: Float,
@@ -109,7 +113,8 @@ object TaskSurfaceCompat {
     private val displayExchanges = ConcurrentHashMap<Int, Long>()
     private val exchangeDisplays = ConcurrentHashMap<Int, Int>()
     private val observedStates = ConcurrentHashMap<Int, TaskInfoCompat.WindowState>()
-    private val observedLeashes = ConcurrentHashMap<Int, Any>()
+    private data class ObservedLeash(val surface: Any, val organizerToken: Any?)
+    private val observedLeashes = ConcurrentHashMap<Int, ObservedLeash>()
     private data class MethodKey(val type: Class<*>, val name: String, val arguments: List<Class<*>?>)
     private val methodCache = ConcurrentHashMap<MethodKey, Method>()
     private val cropMethods = ConcurrentHashMap<Class<*>, Method>()
@@ -134,8 +139,18 @@ object TaskSurfaceCompat {
     }
 
     fun observeTaskInfo(info: ActivityManager.RunningTaskInfo, leash: Any? = null) {
-        TaskInfoCompat.readWindowState(info)?.let { observeTaskState(info.taskId, it) }
-        if (leash != null) observedLeashes[info.taskId] = leash
+        val state = TaskInfoCompat.readWindowState(info)
+        if (state != null) observeTaskState(info.taskId, state)
+        if (leash != null) observedLeashes[info.taskId] = ObservedLeash(leash, state?.token)
+    }
+
+    private fun observedLeash(taskId: Int, requireOrganizerToken: Boolean = false): Any? {
+        val entry = observedLeashes[taskId] ?: return null
+        if (requireOrganizerToken && entry.organizerToken == null) return null
+        if (isHonorDevice && entry.organizerToken != null &&
+            entry.organizerToken != observedStates[taskId]?.token
+        ) return null
+        return entry.surface
     }
 
     fun observeTaskState(taskId: Int, state: TaskInfoCompat.WindowState) {
@@ -166,7 +181,7 @@ object TaskSurfaceCompat {
         val observed = observedStates[taskId]
         val cached = slotSurfaces[taskId]?.takeIf {
             it.displayId == displayId && it.crop == crop && observed?.displayId == displayId &&
-                observedLeashes[taskId] === it.leash && isValid(it.leash)
+                observedLeash(taskId) === it.leash && isValid(it.leash)
         }
         val slot = cached ?: run {
             val state = findLiveTaskState(taskId) ?: return@runCatching
@@ -195,7 +210,7 @@ object TaskSurfaceCompat {
 
     /** Reserve fitting before a display move, without touching the small-window surface. */
     fun preparePromotion(taskId: Int, geometry: WorkspaceGeometry): Result<Unit> = runCatching {
-        val leash = observedLeashes[taskId]?.takeIf(::isValid)
+        val leash = observedLeash(taskId)?.takeIf(::isValid)
             ?: findTaskLeash(taskId, requireMainDisplay = false)
             ?: error("WM Shell task leash unavailable for promotion taskId=$taskId")
         check(isValid(leash)) { "Invalid promotion leash taskId=$taskId" }
@@ -244,14 +259,19 @@ object TaskSurfaceCompat {
 
     /** Transient exchange preview, using only this task's layers. Secure layers
      * remain excluded by ScreenCapture's defaults; failure just omits the preview. */
-    fun capturePreview(taskId: Int, sourceCrop: Rect? = null, allowHomeRoot: Boolean = false): android.graphics.Bitmap? = runCatching {
+    fun capturePreview(
+        taskId: Int,
+        sourceCrop: Rect? = null,
+        allowHomeRoot: Boolean = false,
+        frameScale: Float = 1f,
+    ): android.graphics.Bitmap? = runCatching {
         WorkspaceEnergyDiagnostics.previewCaptures.incrementAndGet()
         val leash = findTaskLeash(taskId, allowHomeRoot = allowHomeRoot) ?: return@runCatching null
         val surfaceType = Class.forName("android.view.SurfaceControl")
         val captureType = Class.forName("android.window.ScreenCaptureInternal")
         val builderType = Class.forName("android.window.ScreenCaptureInternal\$LayerCaptureArgs\$Builder")
         val builder = builderType.getConstructor(surfaceType).newInstance(leash)
-        builderType.getMethod("setFrameScale", Float::class.javaPrimitiveType).invoke(builder, 1f)
+        builderType.getMethod("setFrameScale", Float::class.javaPrimitiveType).invoke(builder, frameScale)
         builderType.getMethod("setChildrenOnly", Boolean::class.javaPrimitiveType).invoke(builder, true)
         sourceCrop?.let {
             builderType.getMethod("setSourceCrop", Rect::class.java).invoke(builder, it)
@@ -270,41 +290,6 @@ object TaskSurfaceCompat {
             hardwareBuffer?.close()
         }
     }.onFailure { NeXtepLog.warn("task_preview", "Task preview unavailable taskId=$taskId", it) }.getOrNull()
-
-    /** Capture the composed viewport so HOME keeps its rendered wallpaper zoom and offsets. */
-    internal fun captureDisplayPreview(sourceCrop: Rect): android.graphics.Bitmap? = runCatching {
-        WorkspaceEnergyDiagnostics.previewCaptures.incrementAndGet()
-        if (sourceCrop.isEmpty) return@runCatching null
-        val captureType = Class.forName("android.window.ScreenCaptureInternal")
-        val builderType = Class.forName("android.window.ScreenCaptureInternal\$CaptureArgs\$Builder")
-        val builder = builderType.getConstructor().newInstance()
-        builderType.getMethod("setSourceCrop", Rect::class.java).invoke(builder, sourceCrop)
-        builderType.getMethod("setFrameScale", Float::class.javaPrimitiveType).invoke(builder, 1f)
-        val args = builderType.getMethod("build").invoke(builder)
-        val listener = captureType.getMethod("createSyncCaptureListener").invoke(null)
-            ?: return@runCatching null
-        val service = Class.forName("android.view.WindowManagerGlobal")
-            .getDeclaredMethod("getWindowManagerService").apply { isAccessible = true }.invoke(null)
-            ?: return@runCatching null
-        // Capture the logical display so crop coordinates follow its current rotation.
-        // Keep the platform defaults that exclude secure and protected layers.
-        val capture = Class.forName("android.view.IWindowManager").methods.firstOrNull {
-            it.name == "captureDisplay" && it.parameterCount == 3 &&
-                it.parameterTypes[0] == Int::class.javaPrimitiveType &&
-                it.parameterTypes[1].isInstance(args) && it.parameterTypes[2].isInstance(listener)
-        } ?: return@runCatching null
-        capture.invoke(service, Display.DEFAULT_DISPLAY, args, listener)
-        val buffer = invokeRequired(listener, "getBuffer") ?: return@runCatching null
-        val hardwareBuffer = invokeRequired(buffer, "getHardwareBuffer") as? android.hardware.HardwareBuffer
-        try {
-            val bitmap = invokeRequired(buffer, "asBitmap") as? android.graphics.Bitmap
-                ?: return@runCatching null
-            try { bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }
-            finally { bitmap.recycle() }
-        } finally {
-            hardwareBuffer?.close()
-        }
-    }.onFailure { NeXtepLog.warn("task_preview", "Display preview unavailable", it) }.getOrNull()
 
     fun present(
         taskId: Int,
@@ -713,7 +698,7 @@ object TaskSurfaceCompat {
             val state = observedStates[taskId] ?: return@forEach
             if (slotSurfaces[taskId] != slot || state.displayId != slot.displayId ||
                 state.vendorWindowed || state.windowingMode != WINDOWING_MODE_FULLSCREEN ||
-                observedLeashes[taskId] !== slot.leash || !isValid(slot.leash) ||
+                observedLeash(taskId) !== slot.leash || !isValid(slot.leash) ||
                 isDisplayExchanging(taskId)
             ) return@forEach
             // A queued Shell finish may still contain the former main transform.
@@ -728,7 +713,7 @@ object TaskSurfaceCompat {
             state.windowingMode != WINDOWING_MODE_FULLSCREEN ||
             (isDisplayExchanging(taskId) && exchangeDisplays[taskId] != Display.DEFAULT_DISPLAY)
         ) return null
-        return observedLeashes[taskId]
+        return observedLeash(taskId)
     }
 
     private fun writeFrame(transaction: Any, leash: Any, frame: SurfaceFrame) {
@@ -759,6 +744,18 @@ object TaskSurfaceCompat {
     }
 
     private fun findTaskLeash(taskId: Int, requireMainDisplay: Boolean = true, allowHomeRoot: Boolean = false): Any? = runCatching {
+        // A display move can reach ActivityManager before the organizer callback.
+        // Only reuse an exact, live task binding, never a cached HOME root.
+        if (isHonorDevice) {
+            val leash = observedLeash(taskId, requireOrganizerToken = true)
+            if (leash != null && isValid(leash)) {
+                val state = if (requireMainDisplay) findLiveTaskState(taskId) else observedStates[taskId]
+                if (state == null || state.vendorWindowed || state.windowingMode != WINDOWING_MODE_FULLSCREEN ||
+                    (requireMainDisplay && state.displayId != Display.DEFAULT_DISPLAY)
+                ) return@runCatching null
+                if (observedLeash(taskId, requireOrganizerToken = true) === leash) return@runCatching leash
+            }
+        }
         val loader = hostClassLoader ?: error("SystemUI host class loader is unavailable")
         val factoryClass = loader.loadClass(SYSTEM_UI_FACTORY)
         val initializer = findField(factoryClass, INITIALIZER_FIELD).get(null)
@@ -796,7 +793,9 @@ object TaskSurfaceCompat {
         }
         val leash = invokeRequired(appearedInfo, "getLeash")
             ?: error("Task $taskId leash is null")
-        observedLeashes[taskId] = leash
+        // A reflected HOME root may belong to a different task. It is not a
+        // callback for this child and must not seed the organizer fast path.
+        observedLeashes[taskId] = ObservedLeash(leash, null)
         leash
     }.onFailure { error ->
         NeXtepLog.warn("task_surface", "Task leash lookup failed taskId=$taskId", error)

@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Intent
 import android.graphics.Matrix
 import android.view.SurfaceControl
+import io.github.lujinxin.nextep.workspace.WorkspaceGeometry
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -91,6 +92,22 @@ internal object LauncherAnimationPolicy {
     ): Boolean = recordedRotation in 0..3 && recordedRotation == displayRotation &&
         recordedWidth > 0 && recordedHeight > 0 && rootWidth > 0 && rootHeight > 0 &&
         (recordedWidth > recordedHeight) == (rootWidth > rootHeight)
+
+    // HOME can lay out its portrait grid before either display 0 or the published
+    // workspace has rotated back. Only the grid and its icon endpoints use these axes.
+    fun portraitHomeGeometry(
+        recorded: WorkspaceGeometry?,
+        displayRotation: Int,
+        rootWidth: Int,
+        rootHeight: Int,
+    ): WorkspaceGeometry? {
+        if (recorded == null || rootHeight <= rootWidth ||
+            rootWidth != minOf(recorded.screenWidth, recorded.screenHeight) ||
+            (displayRotation != 0 && displayRotation != 1 && displayRotation != 3)
+        ) return null
+        if (!recorded.isLandscape && recorded.displayRotation != 0) return null
+        return recorded.rotatedTo(0).takeUnless { it.isLandscape }
+    }
 
     fun canOverrideClose(targets: Any?): Boolean = runCatching {
         val apps = targets as? Array<*> ?: return@runCatching false

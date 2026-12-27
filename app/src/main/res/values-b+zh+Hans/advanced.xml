@@ -2,6 +2,20 @@
 <resources>
     <string name="navigation_advanced">高级</string>
     <string name="advanced_diagnostics_title">运行与诊断</string>
+    <string name="banner_title">横幅通知</string>
+    <string name="banner_off">系统横幅已关闭。收到消息时可能只有提示音，没有横幅。</string>
+    <string name="banner_on">系统横幅已开启。若仍不显示，请检查应用的通知设置和勿扰模式。</string>
+    <string name="banner_check">检查</string>
+    <string name="banner_checking">正在检查系统横幅设置…</string>
+    <string name="banner_repair">修复</string>
+    <string name="banner_repairing">正在开启系统横幅…</string>
+    <string name="banner_confirm_title">开启系统横幅通知？</string>
+    <string name="banner_confirm_message">这会开启所有应用共用的横幅总开关。各应用的通知权限、通知类别和勿扰设置保持不变。</string>
+    <string name="banner_confirm_action">开启</string>
+    <string name="banner_restored">已开启系统横幅通知。</string>
+    <string name="banner_unavailable">无法连接系统界面。请在 LSPosed 中为 NeXtep 勾选系统界面（SystemUI），然后重启设备。</string>
+    <string name="banner_unknown">无法确认系统横幅状态，未更改设置。</string>
+    <string name="banner_failed">未能确认修复结果，请重新检查系统横幅状态。</string>
     <string name="advanced_intro">通过 Shell 命令控制小窗模式。复制命令后，可用于手势、快捷操作、自动化或终端。</string>
     <string name="advanced_requirements_title">使用前</string>
     <string name="advanced_requirements">在 LSPosed 中启用 NeXtep，并重启设备使模块生效。请在手机解锁后，以 Root 权限执行命令。</string>

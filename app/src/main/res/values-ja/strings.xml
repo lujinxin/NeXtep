@@ -92,6 +92,11 @@
     <string name="about_compatibility">LSPosed を通じてシステム UI に組み込み、端末の元のランチャーを維持します。システム更新後は、一部の機能に調整が必要になる場合があります。</string>
     <string name="about_credits">ライセンス · Apache License 2.0\n作者 · lujinxin (Jensen Lu)</string>
     <string name="acknowledgements_title">謝辞</string>
+    <string name="open_source_title">オープンソースプロジェクトへの謝辞</string>
+    <string name="open_source_qyin">ボタンやスイッチの押下や切り替えにリキッドグラスのアニメーションを加えるツール</string>
+    <string name="open_source_miuix">Compose Multiplatform 向けの UI コンポーネントライブラリ</string>
+    <string name="open_source_lunar">西暦と中国の旧暦の相互変換、二十四節気の計算、祝日の検索に対応する Java ライブラリ</string>
+    <string name="open_source_libxposed">Xposed モジュール開発向けの型安全なモダン API</string>
     <string name="acknowledgements_summary">NeXtep に提案を寄せ、テストに協力してくださった皆さまに感謝します。</string>
     <string name="update_current_version">現在のバージョン %1$s（%2$d）\n「更新を確認」で最新バージョンを確認できます。</string>
     <string name="update_title">アプリの更新</string>
@@ -119,6 +124,8 @@
     <string name="media_play">再生</string>
     <string name="media_pause">一時停止</string>
     <string name="window_layout_pending">小ウィンドウの配置がまだ復元されていません。後でもう一度お試しください。</string>
+    <string name="window_add_to_slot">アプリを小ウィンドウに追加</string>
+    <string name="window_add_to_slot_hint">メインウィンドウでアプリを開くか、履歴画面でアプリカードを中央に移してください。</string>
     <string name="recent_add_failed">この履歴タスクを小ウィンドウに追加できません。選び直してお試しください。</string>
     <string name="window_backgrounded">バックグラウンドに移しました</string>
     <string name="window_swap_incomplete">交換できませんでした。元のウィンドウへの復元を試みました。</string>
@@ -173,4 +180,15 @@
     <string name="top_apps_search_empty">一致するアプリがありません</string>
     <string name="top_apps_search_setting_title">アプリ検索</string>
     <string name="top_apps_search_setting_summary">アプリバーの先頭に検索ボタンを表示します。</string>
+    <string name="control_page_app">アプリ</string>
+    <string name="control_app_capture">ここにアプリを表示</string>
+    <string name="control_app_return">メインウィンドウに戻す</string>
+    <string name="control_app_background">バックグラウンドに移す</string>
+    <string name="control_app_menu">アプリ操作</string>
+    <string name="control_app_waiting">先にメインウィンドウでアプリを開いてください。</string>
+    <string name="control_app_current">現在のアプリ：%1$s</string>
+    <string name="control_app_open_failed">アプリをコントロール領域へ移動できませんでした。</string>
+    <string name="control_app_return_failed">アプリをメインウィンドウに戻せませんでした。</string>
+    <string name="control_app_background_failed">アプリをバックグラウンドに移せませんでした。</string>
+    <string name="control_app_input_unavailable">アプリのタッチ操作を利用できません。</string>
 </resources>

@@ -8,6 +8,7 @@ import android.view.Display
 import android.view.SurfaceControl
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.lujinxin.nextep.display.CONTROL_AREA_APP_DISPLAY_NAME
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.framework.TaskSurfaceCompat
 import io.github.lujinxin.nextep.framework.TaskInfoCompat
@@ -236,8 +237,10 @@ internal object WorkspaceDisplayTransitionHook {
         return isSlotDisplay(if (start == Display.DEFAULT_DISPLAY) end else start)
     }
 
-    private fun isSlotDisplay(displayId: Int): Boolean =
-        displayManager?.getDisplay(displayId)?.name?.startsWith("NeXtep-slot-") == true
+    private fun isSlotDisplay(displayId: Int): Boolean {
+        val name = displayManager?.getDisplay(displayId)?.name ?: return false
+        return name == CONTROL_AREA_APP_DISPLAY_NAME || name.startsWith("NeXtep-slot-")
+    }
 
     private fun call(target: Any, name: String): Any? = target.javaClass.getMethod(name).invoke(target)
 

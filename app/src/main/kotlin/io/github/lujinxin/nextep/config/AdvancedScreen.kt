@@ -12,7 +12,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.lujinxin.nextep.R
+import io.github.lujinxin.nextep.trigger.BannerNotificationContract
+import io.github.lujinxin.nextep.trigger.BannerNotificationContract.Status
 import io.github.lujinxin.nextep.trigger.TriggerBroadcastContract
 
 internal object AdvancedScreen {
@@ -31,6 +37,24 @@ internal object AdvancedScreen {
             setTextColor(SettingsPalette.text(activity))
             ViewCompat.setAccessibilityHeading(this, true)
         }
+        fun diagnosticRow(title: Int, summary: TextView, button: MaterialButton) = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(72)
+            setPadding(0, dp(12), 0, dp(12))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                addView(heading(title, 16f))
+                summary.textSize = 13f
+                addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(16) })
+            button.minWidth = dp(72)
+            addView(button)
+            setOnClickListener { if (button.isEnabled) button.performClick() }
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         val queryCommand = "settings get global nextep_workspace_active_v1"
         val setCommand = "am broadcast -n ${TriggerBroadcastContract.MODULE_PACKAGE}" +
             "/.trigger.WorkspaceControlBrokerReceiver" +
@@ -47,31 +71,19 @@ internal object AdvancedScreen {
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(28) })
             addView(sectionHeading(activity, R.string.advanced_diagnostics_title),
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-            addView(LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(72)
-                setPadding(0, dp(12), 0, dp(12))
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                    addView(heading(R.string.energy_monitor_title, 16f))
-                    addView(paragraph(activity.getString(R.string.energy_monitor_summary)).apply { textSize = 13f },
-                        LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(16) })
-                val button = SettingsRowButton.create(activity).apply {
-                    setText(R.string.energy_open)
-                    minWidth = dp(72)
-                    contentDescription = activity.getString(R.string.setting_description,
-                        activity.getString(R.string.energy_monitor_title),
-                        activity.getString(R.string.energy_monitor_summary))
-                    setOnClickListener { activity.startActivity(Intent(activity, EnergyMonitorActivity::class.java)) }
-                }
-                addView(button)
-                setOnClickListener { button.performClick() }
-                isFocusable = false
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(-1, -2))
+            val energyButton = SettingsRowButton.create(activity).apply {
+                setText(R.string.energy_open)
+                contentDescription = activity.getString(R.string.setting_description,
+                    activity.getString(R.string.energy_monitor_title),
+                    activity.getString(R.string.energy_monitor_summary))
+                setOnClickListener { activity.startActivity(Intent(activity, EnergyMonitorActivity::class.java)) }
+            }
+            addView(diagnosticRow(R.string.energy_monitor_title,
+                paragraph(activity.getString(R.string.energy_monitor_summary)), energyButton))
+            val bannerSummary = paragraph(activity.getString(R.string.banner_checking))
+            val bannerButton = SettingsRowButton.create(activity)
+            addView(diagnosticRow(R.string.banner_title, bannerSummary, bannerButton))
+            bindBannerRepair(activity, bannerSummary, bannerButton)
             addView(sectionHeading(activity, R.string.advanced_commands_title),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(12) })
             addView(paragraph(activity.getString(R.string.advanced_intro)),
@@ -108,6 +120,60 @@ internal object AdvancedScreen {
                     LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
             }
         }
+    }
+
+    private fun bindBannerRepair(activity: AppCompatActivity, summary: TextView, button: MaterialButton) {
+        var busy = false
+        var canRepair = false
+        fun render(message: Int) {
+            summary.setText(message)
+            button.isEnabled = !busy
+            button.setText(if (canRepair) R.string.banner_repair else R.string.banner_check)
+            button.contentDescription = activity.getString(R.string.setting_description,
+                activity.getString(R.string.banner_title),
+                activity.getString(R.string.setting_description, summary.text, button.text))
+        }
+        fun complete(status: Status) {
+            if (activity.isFinishing || activity.isDestroyed) return
+            busy = false
+            canRepair = status == Status.DISABLED
+            render(when (status) {
+                Status.DISABLED -> R.string.banner_off
+                Status.ENABLED -> R.string.banner_on
+                Status.RESTORED -> R.string.banner_restored
+                Status.UNKNOWN -> R.string.banner_unknown
+                Status.FAILED -> R.string.banner_failed
+                Status.UNAVAILABLE -> R.string.banner_unavailable
+            })
+        }
+        fun checkStatus() {
+            if (busy) return
+            busy = true
+            canRepair = false
+            render(R.string.banner_checking)
+            BannerNotificationContract.check(activity, ::complete)
+        }
+        button.setOnClickListener {
+            if (!canRepair) {
+                checkStatus()
+                return@setOnClickListener
+            }
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.banner_confirm_title)
+                .setMessage(R.string.banner_confirm_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.banner_confirm_action) { _, _ ->
+                    if (!busy && canRepair) {
+                        busy = true
+                        render(R.string.banner_repairing)
+                        BannerNotificationContract.repair(activity, ::complete)
+                    }
+                }
+                .show()
+        }
+        activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) checkStatus()
+        })
     }
 
     private fun sectionHeading(activity: AppCompatActivity, title: Int): View {

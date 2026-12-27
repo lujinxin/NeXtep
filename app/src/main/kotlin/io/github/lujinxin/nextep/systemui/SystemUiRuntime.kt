@@ -25,6 +25,7 @@ import io.github.lujinxin.nextep.monitoring.WorkspaceEnergyContract
 import io.github.lujinxin.nextep.monitoring.WorkspaceEnergyDiagnostics
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.task.MainTaskPresentationCoordinator
+import io.github.lujinxin.nextep.trigger.BannerNotificationContract
 import io.github.lujinxin.nextep.trigger.TriggerBroadcastContract
 import io.github.lujinxin.nextep.trigger.WorkspaceRecoveryPolicy
 import io.github.lujinxin.nextep.workspace.SidebarSide
@@ -209,6 +210,7 @@ object SystemUiRuntime {
                 applicationContext,
                 isWorkspaceActive = ::isWorkspaceActive,
                 visibleSlotTaskIds = windowController::visibleSlotTaskIds,
+                visibleControlAreaAppTaskId = windowController::visibleControlAreaAppTaskId,
                 canChangeWorkspace = { !workspaceController.isSuspended() },
                 requestWorkspace = ::setWorkspaceFromFourFingerGesture,
             )
@@ -254,6 +256,9 @@ object SystemUiRuntime {
                 NeXtepLog.warn("systemui_runtime", "Lifecycle receiver unavailable", error)
             }
             observeLockAndDisplayState()
+            runCatching {
+                BannerNotificationContract.register(applicationContext, lifecycleHandler)
+            }.onFailure { NeXtepLog.warn("notification_banners", "Banner repair unavailable", it) }
             runCatching {
                 WorkspaceEnergyContract.register(applicationContext, lifecycleHandler) {
                     windowController.energySnapshot().apply {

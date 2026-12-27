@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -28,6 +27,7 @@ import io.github.lujinxin.nextep.safety.FeatureGate
 import io.github.lujinxin.nextep.task.MainTaskPresentationCoordinator
 import io.github.lujinxin.nextep.task.TaskRepository
 import io.github.lujinxin.nextep.trigger.TriggerBroadcastContract
+import io.github.lujinxin.nextep.workspace.HomeWallpaperFrame
 import io.github.lujinxin.nextep.workspace.SidebarSide
 import io.github.lujinxin.nextep.workspace.SystemServerWorkspaceBridge
 import io.github.lujinxin.nextep.workspace.WorkspaceGeometry
@@ -75,13 +75,7 @@ class NeXtepWindowController(
     private val backdropHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var wallpaperBitmap: android.graphics.Bitmap? = null
     private var wallpaperRotation = 0
-    private var homePreview: Bitmap? = null
-    private var homePreviewBounds = Rect()
-    private val homePreviewGeneration = java.util.concurrent.atomic.AtomicInteger()
-    private val homePreviewWorker = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "NeXtep-HomePreview").apply { isDaemon = true }
-    }
-    private var homePreviewCapturePending = false
+    private var homeCaptureAfter = 0L
     private var resumeContentGeneration = 0
     private var pendingResumeContent: Runnable? = null
     private var resumeFrameObserver: ViewTreeObserver? = null
@@ -94,8 +88,19 @@ class NeXtepWindowController(
     private val wallpaperReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
+                HomeWallpaperFrame.ACTION -> {
+                    if (!workspaceVisible || suspended || wallpaperRotation != 0) return
+                    val frame = wallpaperBitmap?.takeIf { it.height > it.width && !it.isRecycled } ?: return
+                    val reply = runCatching { HomeWallpaperFrame.verifiedReply(context, this, intent) }
+                        .getOrNull() ?: return
+                    backdropWorker.execute {
+                        runCatching {
+                            if (WorkspaceWallpaperBackdrop.canCapture(context)) HomeWallpaperFrame.send(reply, frame)
+                        }.onFailure { NeXtepLog.warn("home_wallpaper", "Portrait frame unavailable", it) }
+                    }
+                    return
+                }
                 Intent.ACTION_WALLPAPER_CHANGED -> {
-                    clearHomePreview()
                     // Retain the displayed frame while the new wallpaper starts rendering.
                     // OEM live services may change content without changing component/id.
                     backdropGeneration.incrementAndGet()
@@ -107,6 +112,22 @@ class NeXtepWindowController(
         }
     }
 
+    private val refreshHomeBackdrop = object : Runnable {
+        override fun run() {
+            if (suspended || !workspaceVisible || geometry().isLandscape) return
+            // HOME can resume before the phone has rotated. Keep both panels on
+            // the original wallpaper until the new layout is actually displayed.
+            val remaining = homeCaptureAfter - SystemClock.uptimeMillis()
+            if (remaining > 0L) {
+                backdropHandler.postDelayed(this, remaining)
+            } else if (controlAreaPager?.isAppTransitionRunning() == true) {
+                backdropHandler.postDelayed(this, 160L)
+            } else if (mainTaskPresenter.currentTaskId() == null) {
+                refreshWallpaperBackdrop()
+            }
+        }
+    }
+
     init {
         // Warm the cache before the first workspace entry, including after unlocking.
         // Window creation is deliberately lazy; wallpaper observation must not be.
@@ -115,6 +136,7 @@ class NeXtepWindowController(
                 wallpaperReceiver,
                 IntentFilter().apply {
                     addAction(Intent.ACTION_WALLPAPER_CHANGED)
+                    addAction(HomeWallpaperFrame.ACTION)
                     addAction(Intent.ACTION_USER_PRESENT)
                 },
                 Context.RECEIVER_EXPORTED,
@@ -122,12 +144,8 @@ class NeXtepWindowController(
         }.onFailure { NeXtepLog.warn("wallpaper_backdrop", "Wallpaper change listener unavailable", it) }
         backdropHandler.post { refreshWallpaperBackdrop() }
         mainTaskPresenter.onHomePresented = {
-            backdropHandler.post {
-                if (!suspended && workspaceVisible) refreshWallpaperBackdrop()
-            }
-            backdropHandler.postDelayed({
-                if (!suspended && workspaceVisible) captureHomePreview(geometry())
-            }, WorkspaceTransitionSpec.DURATION_MS + HOME_PREVIEW_SETTLE_DELAY_MS)
+            backdropHandler.removeCallbacks(refreshHomeBackdrop)
+            backdropHandler.post(refreshHomeBackdrop)
         }
     }
 
@@ -136,7 +154,6 @@ class NeXtepWindowController(
         cancelPendingResumeContent()
         suspended = true
         cancelDragVisuals()
-        clearHomePreview()
         backdropGeneration.incrementAndGet()
         slotCoordinator?.setSuspended(true)
         topAppStrip?.setWorkspaceVisible(false)
@@ -271,12 +288,11 @@ class NeXtepWindowController(
         cancelPendingResumeContent()
         workspaceVisible = false
         cancelDragVisuals()
-        clearHomePreview()
         suspended = false
         backdropGeneration.incrementAndGet()
+        controlAreaPager?.setWorkspaceState(visible = false, locked = false)
         slotCoordinator?.deactivate()
         topAppStrip?.setWorkspaceVisible(false)
-        controlAreaPager?.setWorkspaceState(visible = false, locked = false)
         records.forEach { record ->
             val view = record.view
             view.animate().cancel()
@@ -375,7 +391,6 @@ class NeXtepWindowController(
     }
 
     fun reconfigure(rotationOnly: Boolean = false): Result<WorkspaceGeometry> = runCatching {
-        clearHomePreview()
         initializeIfNeeded()
         check(records.size == EXPECTED_WINDOW_COUNT) { "SystemUI windows are unavailable" }
         val geometry = geometry()
@@ -385,6 +400,13 @@ class NeXtepWindowController(
             // Their logical content, slot buffers and wallpaper frame stay intact.
             backdropGeneration.incrementAndGet()
             controlAreaPager?.setLandscape(geometry.isLandscape, geometry.isControlOnLeft, refreshHost = false)
+            // If HOME resumed in landscape, retry once in portrait instead of
+            // taking a sideways or partially black frame into the panel cache.
+            backdropHandler.removeCallbacks(refreshHomeBackdrop)
+            if (!geometry.isLandscape) {
+                homeCaptureAfter = SystemClock.uptimeMillis() + HomeWallpaperFrame.SETTLE_MS
+                backdropHandler.postDelayed(refreshHomeBackdrop, HomeWallpaperFrame.SETTLE_MS)
+            }
         } else {
             sidebarView?.let { applySlotLayout(it, geometry) }
             refreshWallpaperBackdrop()
@@ -394,7 +416,6 @@ class NeXtepWindowController(
     }
 
     fun setSidebarSide(side: SidebarSide): Result<WorkspaceGeometry> = runCatching {
-        clearHomePreview()
         initializeIfNeeded()
         check(records.size == EXPECTED_WINDOW_COUNT) { "SystemUI windows are unavailable" }
         sidebarSide = side
@@ -433,6 +454,8 @@ class NeXtepWindowController(
         slotCoordinator?.slotStates().orEmpty().filterIsInstance<SlotState.Occupied>()
             .mapTo(mutableSetOf()) { it.taskId }
     }
+
+    internal fun visibleControlAreaAppTaskId(): Int? = controlAreaPager?.visibleAppTaskId()
 
     private fun initializeIfNeeded() {
         if (initialized) return
@@ -532,8 +555,11 @@ class NeXtepWindowController(
                     },
                     onTaskDragTouch = internalDrag::touch,
                     excludedTaskIds = {
-                        visibleSlotTaskIds() + listOfNotNull(taskRepository.foregroundTask()?.taskId)
+                        visibleSlotTaskIds() + listOfNotNull(taskRepository.foregroundTask()?.taskId,
+                            controlAreaPager?.appTaskId())
                     },
+                    appCoordinator = { slotCoordinator },
+                    appTransition = ::prepareAppTransition,
                     onFloatingPipBoundsChanged = ::setFloatingPipBounds,
                 ).also {
                     it.setAutomaticVideoCaptureEnabled(automaticVideoCaptureEnabled)
@@ -763,6 +789,7 @@ class NeXtepWindowController(
                 openDockedPip = { taskId -> controlAreaPager?.openDockedPip(taskId) == true },
                 onSwapAnimation = ::animateDragSwap,
                 onMainSlotAnimation = ::animateMainSlotSwap,
+                onTaskEnteredSlot = { taskId -> controlAreaPager?.onTaskEnteredSlot(taskId) },
                 onInternalSlotDrag = { source, drag ->
                     internalDrag.start(source, WorkspaceInternalDragController.Payload.Slot(drag))
                 },
@@ -859,10 +886,6 @@ class NeXtepWindowController(
             return
         }
         val mainRect = Rect(geometry.contentLeft, geometry.contentTop, geometry.contentRight, geometry.contentBottom)
-        if (homePreviewBounds != mainRect) clearHomePreview()
-        // Use only a settled HOME frame. Never wait for a display capture on the
-        // UI thread or accept an in-flight capture containing this swap overlay.
-        homePreviewGeneration.incrementAndGet()
         val targetSlot = targetIndex?.let { slotWindows.getOrNull(it) }
         val targetRect = Rect(mainRect)
         if (targetIndex != null) {
@@ -906,9 +929,6 @@ class NeXtepWindowController(
         } else RectF(from)
         val incomingTaskId = (sourceState as? SlotState.Occupied)?.taskId
         val returningHomePackage = if (parkingMain) TriggerBroadcastContract.resolveHomePackage(context) else null
-        val stationaryBackground = if (parkingMain) {
-            homePreview?.copy(Bitmap.Config.ARGB_8888, false)
-        } else null
         val previewSlots = listOfNotNull(sourceSlot, targetSlot)
         var sourceFrame = sourceSlot.contentFrameSequence
         var targetFrame = targetSlot?.contentFrameSequence ?: 0L
@@ -918,7 +938,6 @@ class NeXtepWindowController(
                 sourcePreview, targetPreview, start, from, to,
                 host = previewHost,
                 backdrop = backdrop,
-                stationaryBackground = stationaryBackground,
                 durationMs = SystemUiRuntime.swapAnimationDurationMs(),
                 returningHome = parkingMain,
                 move = {
@@ -948,9 +967,6 @@ class NeXtepWindowController(
                 onFinished = {
                     previewSlots.forEach { it.view.endExchangePreview() }
                     onFinished()
-                    if (parkingMain) backdropHandler.postDelayed({
-                        if (!suspended && workspaceVisible) captureHomePreview(currentGeometry())
-                    }, HOME_PREVIEW_SETTLE_DELAY_MS)
                 },
             )
         } catch (error: Throwable) {
@@ -958,68 +974,48 @@ class NeXtepWindowController(
             previewSlots.forEach { it.view.endExchangePreview() }
             if (!sourcePreview.isRecycled) sourcePreview.recycle()
             if (targetPreview != null && !targetPreview.isRecycled) targetPreview.recycle()
-            if (stationaryBackground != null && !stationaryBackground.isRecycled) stationaryBackground.recycle()
             throw error
         }
     }
 
-    private fun captureHomePreview(geometry: WorkspaceGeometry) {
-        if (homePreviewCapturePending || suspended || !workspaceVisible || swapAnimator.isRunning) return
-        val bounds = Rect(geometry.contentLeft, geometry.contentTop, geometry.contentRight, geometry.contentBottom)
-        val token = homePreviewGeneration.incrementAndGet()
-        homePreviewCapturePending = true
-        homePreviewWorker.execute {
-            val result = runCatching {
-                if (token != homePreviewGeneration.get() || !WorkspaceWallpaperBackdrop.canCapture(context)) {
-                    return@runCatching null
-                }
-                val foreground = taskRepository.foregroundTask() ?: return@runCatching null
-                if (foreground.component.packageName != TriggerBroadcastContract.resolveHomePackage(context)) {
-                    return@runCatching null
-                }
-                // The synchronous platform listener may wait seconds while the
-                // display wakes. Its buffer wait must never block SystemUI drawing.
-                val snapshot = TaskSurfaceCompat.captureDisplayPreview(bounds) ?: return@runCatching null
-                val stillHome = runCatching { taskRepository.foregroundTask()?.taskId == foreground.taskId }
-                    .getOrDefault(false)
-                if (snapshot.width != bounds.width() || snapshot.height != bounds.height() || !stillHome) {
-                    snapshot.recycle()
-                    null
-                } else snapshot
-            }
-            backdropHandler.post {
-                homePreviewCapturePending = false
-                val snapshot = result.getOrNull()
-                val current = currentGeometry()
-                val currentBounds = Rect(current.contentLeft, current.contentTop, current.contentRight, current.contentBottom)
-                if (token != homePreviewGeneration.get() || suspended || !workspaceVisible ||
-                    swapAnimator.isRunning || bounds != currentBounds || !WorkspaceWallpaperBackdrop.canCapture(context)
-                ) {
-                    snapshot?.recycle()
-                    // A lock/configuration change can supersede a slow capture.
-                    // Warm the new lifecycle once that old request has drained.
-                    if (!suspended && workspaceVisible && !swapAnimator.isRunning) {
-                        backdropHandler.postDelayed({
-                            if (!suspended && workspaceVisible) captureHomePreview(currentGeometry())
-                        }, HOME_PREVIEW_SETTLE_DELAY_MS)
+    private fun prepareAppTransition(request: ControlAreaAppTransition.Request): ControlAreaAppTransition? {
+        val host = contentHighlightView?.parent as? FrameLayout ?: return null
+        if (suspended || !workspaceVisible || swapAnimator.isRunning || !host.isShown ||
+            !host.isHardwareAccelerated || !WorkspaceWallpaperBackdrop.canCapture(context)) return null
+        val geometry = currentGeometry()
+        if (host.width != geometry.screenWidth || host.height != geometry.screenHeight) return null
+        val crop = Rect(geometry.availableLeft, geometry.availableTop, geometry.availableRight, geometry.availableBottom)
+        val task = request.task
+        val returning = request.upperFrame != null
+        val frame = request.upperFrame ?: TaskSurfaceCompat.capturePreview(task.taskId, crop) ?: return null
+        val main = if (returning) geometry.rotatedTo(request.mainRotation) else geometry
+        val backdrop = WorkspaceWallpaperBackdrop.crop(wallpaperBitmap, 0, 0, frostStrength, wallpaperRotation, 0)
+        val returningTaskId = if (returning) task.taskId else null
+        return ControlAreaAppTransition(host, main, frame, backdrop, returningTaskId, readMainFrame = { report ->
+            // Only the returned task's own layers count. The wallpaper, launcher and
+            // our preview can all be visible before the application draws anything.
+            val presented = mainTaskPresenter.currentTaskId()
+            backdropWorker.execute {
+                val foreground = taskRepository.foregroundTask()
+                val sample = if (foreground != null && foreground.taskId == presented &&
+                    foreground.visible != false && foreground.userId == task.userId &&
+                    (foreground.taskId == task.taskId || foreground.sameBaseApp(task)) &&
+                    WorkspaceWallpaperBackdrop.canCapture(context)) {
+                    TaskSurfaceCompat.capturePreview(foreground.taskId, frameScale = 0.02f)
+                } else null
+                backdropHandler.post {
+                    if (presented == mainTaskPresenter.currentTaskId()) report(sample)
+                    else {
+                        sample?.recycle()
+                        report(null)
                     }
-                    return@post
                 }
-                result.exceptionOrNull()?.let {
-                    NeXtepLog.warn("workspace_swap", "HOME preview unavailable", it)
-                }
-                clearHomePreview()
-                homePreview = snapshot
-                if (snapshot != null) homePreviewBounds.set(bounds)
             }
+        }) {
+            val current = currentGeometry()
+            host.width == current.screenWidth && host.height == current.screenHeight &&
+                host.display?.rotation == current.displayRotation && rotationPanelHosts.all { it.isProjectionReady() }
         }
-    }
-
-    private fun clearHomePreview() {
-        homePreviewGeneration.incrementAndGet()
-        homePreview?.recycle()
-        homePreview = null
-        homePreviewBounds.setEmpty()
     }
 
     private fun applySlotLayout(panel: FrameLayout, geometry: WorkspaceGeometry) {
@@ -1104,13 +1100,7 @@ class NeXtepWindowController(
             wallpaperBitmap, panel.controlLeft, panel.controlTop, panel.controlWidth, panel.controlHeight,
         )
         topAppStrip?.setMonitorWallpaperLight(light)
-        // The glass renderer supplies its own blur and refraction, as the
-        // settings tab bar does. Give it the aligned, unblurred wallpaper crop.
-        val glassBackdrop = wallpaperBitmap?.let {
-            WorkspaceWallpaperBackdrop.crop(it, panel.controlLeft, panel.controlTop,
-                0, wallpaperRotation, panel.displayRotation)
-        }
-        controlAreaPager?.onWallpaperBackdropChanged(light, glassBackdrop)
+        controlAreaPager?.setWallpaperBackdropLight(light)
         applySidebarBackdrop(geometry)
     }
 
@@ -1136,7 +1126,6 @@ class NeXtepWindowController(
         const val EXPECTED_WINDOW_COUNT = 3
         const val BACKDROP_SETTLE_REFRESHES = 2
         const val BACKDROP_MAX_RETRIES = 8
-        const val HOME_PREVIEW_SETTLE_DELAY_MS = 100L
         const val RESUME_FRAME_FALLBACK_DELAY_MS = 250L
         const val WORKSPACE_ENTER_DURATION_MS = WorkspaceTransitionSpec.DURATION_MS
         const val WORKSPACE_EXIT_DURATION_MS = WorkspaceTransitionSpec.DURATION_MS

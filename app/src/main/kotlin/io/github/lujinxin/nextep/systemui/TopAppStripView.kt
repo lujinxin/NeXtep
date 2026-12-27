@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.os.SystemClock
 import android.text.InputType
 import android.text.format.DateFormat
@@ -39,6 +40,7 @@ import io.github.lujinxin.nextep.workspace.SidebarSide
 import io.github.lujinxin.nextep.workspace.WorkspaceControlMetrics
 import java.util.Date
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 class TopAppStripView(
@@ -128,7 +130,7 @@ class TopAppStripView(
     private val showSearchIme = Runnable { showSearchKeyboard() }
     private var searchProgress = 0f
     private val searchAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-        interpolator = PathInterpolator(0.22f, 0f, 0.18f, 1f)
+        interpolator = PathInterpolator(0.4f, 0f, 0.6f, 1f)
         addUpdateListener { applySearchProgress(it.animatedValue as Float) }
     }
     private var shortcutScrollX = 0
@@ -149,19 +151,15 @@ class TopAppStripView(
             return super.onKeyPreIme(keyCode, event)
         }
     }.apply {
-        visibility = GONE
+        visibility = INVISIBLE
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT
         imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         textSize = 14f
         setTextColor(Color.WHITE)
         setHintTextColor(Color.argb(210, 255, 255, 255))
-        setPaddingRelative(dp(8), 0, dp(8), 0)
-        background = GradientDrawable().apply {
-            cornerRadius = dp(8).toFloat()
-            setColor(Color.argb(64, 0, 0, 0))
-            setStroke(dp(1), Color.argb(105, 255, 255, 255))
-        }
+        background = null
+        setPaddingRelative(dp(16), 0, dp(12), 0)
         doAfterTextChanged { if (appSearchOpen) renderSearchResults(resetScroll = true) }
         setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
@@ -169,11 +167,11 @@ class TopAppStripView(
             true
         }
     }
-    private val sideSelector = SidebarSelector(context, onSidebarSideRequested)
     private val exitButton = WorkspaceExitButton(context).apply {
         contentDescription = AppLanguage.string(context, R.string.window_exit)
         setOnClickListener { onExitRequested() }
     }
+    private val sideSelector = SidebarSelector(context, onSidebarSideRequested, exitButton::setSidebarPosition)
     private val settingsButton = WorkspaceSettingsButton(context).apply {
         contentDescription = AppLanguage.string(context, R.string.open_settings)
         setOnClickListener { onSettingsRequested() }
@@ -189,6 +187,103 @@ class TopAppStripView(
         setOnClickListener {
             if ((videoCaptureAvailable || videoEmbedded) && !internalAppDragActive) videoActionListener?.invoke()
         }
+    }
+    private val appControlsRow = object : FrameLayout(context) {
+        private val searchGlass = WorkspaceSearchGlass(resources.displayMetrics.density)
+        private val searchWallpaper = WorkspaceGlassWallpaper(this)
+        private val editorClip = Rect()
+        private var fieldWidth = 0
+        private var expandedViewport = false
+        private var laidOutFieldWidth = 0
+        private var revealedWidth = 0
+
+        init {
+            setWillNotDraw(false)
+            addView(appSearchButton)
+            addView(appSearchInput)
+            addView(appScroll)
+        }
+
+        fun setExpandedViewport(expanded: Boolean) {
+            if (expandedViewport == expanded) return
+            expandedViewport = expanded
+            requestLayout()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val height = MeasureSpec.getSize(heightMeasureSpec)
+            val buttonWidth = if (appSearchButton.visibility == GONE) 0 else
+                minOf(width, dp(WorkspaceControlMetrics.APP_SEARCH_BUTTON_DIAMETER_DP + 4))
+            val available = width - buttonWidth
+            // Keep the working width on phones and leave room for results on wider panels.
+            fieldWidth = if (buttonWidth == 0) 0 else minOf((available / SEARCH_WIDTH_RATIO).roundToInt(), dp(200))
+            val fieldHeight = minOf(height, dp(WorkspaceControlMetrics.APP_SEARCH_BUTTON_DIAMETER_DP))
+            val viewportWidth = available - if (expandedViewport) fieldWidth else 0
+
+            fun exact(size: Int) = MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY)
+            appSearchButton.measure(exact(buttonWidth), exact(height))
+            appSearchInput.measure(exact(fieldWidth), exact(fieldHeight))
+            appScroll.measure(exact(viewportWidth), exact(height))
+            setMeasuredDimension(width, height)
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            val buttonWidth = appSearchButton.measuredWidth
+            laidOutFieldWidth = if (expandedViewport) fieldWidth else 0
+            val mirrored = layoutDirection == LAYOUT_DIRECTION_RTL
+            fun place(child: View, start: Int) {
+                val x = if (mirrored) width - start - child.measuredWidth else start
+                val y = (height - child.measuredHeight) / 2
+                child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
+            }
+            place(appSearchButton, 0)
+            place(appSearchInput, buttonWidth)
+            place(appScroll, buttonWidth + laidOutFieldWidth)
+            updateSearchDrawing()
+        }
+
+        fun updateSearchDrawing() {
+            revealedWidth = (fieldWidth * searchProgress).roundToInt()
+            val mirrored = layoutDirection == LAYOUT_DIRECTION_RTL
+            // Move the strip within the row clip. Only the settled state needs a new scroll viewport.
+            val direction = if (mirrored) -1 else 1
+            appScroll.translationX = ((revealedWidth - laidOutFieldWidth) * direction).toFloat()
+            val clipLeft = if (mirrored) fieldWidth - revealedWidth else 0
+            editorClip.set(clipLeft, 0, clipLeft + revealedWidth, appSearchInput.height)
+            appSearchInput.clipBounds = editorClip
+
+            val iconOffset = (height - dp(WorkspaceControlMetrics.APP_ICON_SIZE_DP)) / 2f
+            appSearchButton.translationY = iconOffset
+            appSearchInput.translationY = iconOffset
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (appSearchButton.visibility != VISIBLE) return
+            val mirrored = layoutDirection == LAYOUT_DIRECTION_RTL
+            val diameter = appSearchButton.lensDiameter
+            val start = appSearchButton.left + appSearchButton.width / 2f + (if (mirrored) diameter else -diameter) / 2f
+            val atlas = if (canvas.isHardwareAccelerated) {
+                val sampledWidth = appSearchButton.width + fieldWidth
+                val left = if (mirrored) width - sampledWidth else 0
+                searchWallpaper.sampledAtlas(left, 0, left + sampledWidth, height)
+            } else null
+            val animating = searchGlass.draw(
+                canvas, start, appSearchButton.y + appSearchButton.height / 2f,
+                diameter, diameter + fieldWidth * searchProgress, mirrored, appSearchButton.isPressed, atlas,
+            )
+            if (animating) postInvalidateOnAnimation()
+        }
+
+        override fun onDetachedFromWindow() {
+            searchGlass.release()
+            searchWallpaper.releaseAtlas()
+            super.onDetachedFromWindow()
+        }
+    }.also { row ->
+        appSearchButton.onPressChanged = { row.invalidate() }
     }
     private var loading = false
     private var refreshPending = false
@@ -223,13 +318,7 @@ class TopAppStripView(
                     LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(WorkspaceControlMetrics.ACTION_HEIGHT_DP)),
                 )
                 addView(
-                    LinearLayout(context).apply {
-                        gravity = Gravity.CENTER_VERTICAL
-                        isBaselineAligned = false
-                        addView(appSearchButton, LinearLayout.LayoutParams(dp(40), LayoutParams.MATCH_PARENT))
-                        addView(appSearchInput, LinearLayout.LayoutParams(0, dp(36), 0f))
-                        addView(appScroll, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, APP_ROW_WEIGHT))
-                    },
+                    appControlsRow,
                     LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(APP_TILE_HEIGHT_DP)),
                 )
             },
@@ -378,9 +467,6 @@ class TopAppStripView(
         updateSearchLabels()
         renderSearchResults(resetScroll = true)
         transitionSearch(animate = true)
-        searchIme.begin(SystemClock.uptimeMillis())
-        postOnAnimation(showSearchIme)
-        refresh(force = true)
     }
 
     private fun closeAppSearch(animate: Boolean = true) {
@@ -392,11 +478,8 @@ class TopAppStripView(
         hideSearchKeyboard()
         appSearchInput.clearFocus()
         appSearchInput.isEnabled = false
-        appSearchInput.text.clear()
-        requestSearchWindowFocus(false)
         updateSearchLabels()
         transitionSearch(animate)
-        renderApps(shortcuts, scrollX = shortcutScrollX)
     }
 
     private fun transitionSearch(animate: Boolean) {
@@ -407,8 +490,8 @@ class TopAppStripView(
             return
         }
         // Keep the current frame when the button is tapped again mid-transition.
-        val durationMs = if (appSearchOpen) 240f else 190f
-        searchAnimator.duration = (durationMs * abs(target - searchProgress)).roundToLong().coerceAtLeast(1L)
+        appControlsRow.setExpandedViewport(false)
+        searchAnimator.duration = (SEARCH_DURATION_MS * abs(target - searchProgress)).roundToLong().coerceAtLeast(1L)
         searchAnimator.setFloatValues(searchProgress, target)
         searchAnimator.start()
     }
@@ -416,15 +499,22 @@ class TopAppStripView(
     private fun applySearchProgress(progress: Float) {
         searchProgress = progress
         appSearchButton.progress = progress
-        // Animate the real viewport so scrolling, tapping and pager edge handoff
-        // all follow the icons. The final field/strip weights remain 1 : 1.35.
-        (appSearchInput.layoutParams as LinearLayout.LayoutParams).weight = progress
-        (appScroll.layoutParams as LinearLayout.LayoutParams).weight = APP_ROW_WEIGHT - progress
-        appSearchInput.alpha = (progress * 1.6f).coerceAtMost(1f)
-        if (progress == 0f && !appSearchOpen) appSearchInput.visibility = GONE
-        appSearchInput.requestLayout()
+        appSearchInput.alpha = ((progress - 0.12f) / 0.55f).coerceIn(0f, 1f)
         for (index in 0 until appRow.childCount) {
             (appRow.getChildAt(index) as? AppTile)?.updateAppearance()
+        }
+        appControlsRow.updateSearchDrawing()
+        if (progress == 1f && appSearchOpen) {
+            appControlsRow.setExpandedViewport(true)
+            searchIme.begin(SystemClock.uptimeMillis())
+            postOnAnimation(showSearchIme)
+            refresh(force = true)
+        } else if (progress == 0f && !appSearchOpen && appSearchInput.visibility == VISIBLE) {
+            appControlsRow.setExpandedViewport(false)
+            appSearchInput.visibility = INVISIBLE
+            appSearchInput.text.clear()
+            requestSearchWindowFocus(false)
+            renderApps(shortcuts, scrollX = shortcutScrollX)
         }
     }
 
@@ -498,7 +588,6 @@ class TopAppStripView(
 
     fun setSidebarSide(side: SidebarSide) {
         sideSelector.setSide(side)
-        exitButton.scaleX = if (side == SidebarSide.LEFT) -1f else 1f
     }
 
     fun setDismissTargetHighlighted(highlighted: Boolean) {
@@ -514,9 +603,12 @@ class TopAppStripView(
     fun isInternalAppDragActive(): Boolean = internalAppDragActive
 
     fun canScrollHorizontallyAt(x: Float, y: Float, direction: Int): Boolean {
-        val bounds = Rect(appScroll.scrollX, appScroll.scrollY,
-            appScroll.scrollX + appScroll.width, appScroll.scrollY + appScroll.height)
-        offsetDescendantRectToMyCoords(appScroll, bounds)
+        val stripLeft = appScroll.x.roundToInt()
+        val bounds = Rect(
+            stripLeft.coerceAtLeast(0), appScroll.top,
+            minOf(stripLeft + appScroll.width, appControlsRow.width), appScroll.bottom,
+        )
+        offsetDescendantRectToMyCoords(appControlsRow, bounds)
         return bounds.contains(x.toInt(), y.toInt()) && appScroll.canScrollHorizontally(direction)
     }
 
@@ -561,7 +653,7 @@ class TopAppStripView(
                         shortcuts = snapshot.visibleApps
                     }
                     if (appSearchOpen) renderSearchResults()
-                    else if (config != null) renderApps(shortcuts)
+                    else if (config != null && searchProgress == 0f) renderApps(shortcuts)
                 }.onFailure { error ->
                     NeXtepLog.error("top_apps", "Unable to load App strip", error)
                 }
@@ -635,7 +727,7 @@ class TopAppStripView(
     private inner class AppTile(context: Context) : FrameLayout(context) {
         val icon = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         private val iconSize = dp(WorkspaceControlMetrics.APP_ICON_SIZE_DP)
-        private val shrink = iconSize - dp(26)
+        private val shrink = iconSize - dp(SEARCH_RESULT_ICON_DP)
 
         init {
             addView(icon, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
@@ -701,14 +793,26 @@ class TopAppStripView(
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
-        const val APP_ROW_WEIGHT = 2.35f
+        const val SEARCH_WIDTH_RATIO = 2.35f
+        const val SEARCH_DURATION_MS = 300f
+        const val SEARCH_RESULT_ICON_DP = 26
         const val APP_TILE_WIDTH_DP = WorkspaceControlMetrics.APP_ICON_SIZE_DP + 8
         const val APP_TILE_HEIGHT_DP = 44
         const val REFRESH_INTERVAL_MS = 15_000L
     }
 }
 
-private abstract class ActionGlyphButton(context: Context) : View(context) {
+private abstract class ActionGlyphButton(
+    context: Context,
+    inset: Int = 5,
+    verticalInset: Int = inset,
+    drawGlass: Boolean = true,
+) : View(context) {
+    private val glass = if (drawGlass) WorkspaceGlassDrawable(
+        resources.displayMetrics.density, wallpaper = WorkspaceGlassWallpaper(this),
+    ) else null
+    protected val glassInset = (inset * resources.displayMetrics.density).roundToInt()
+    protected val glassVerticalInset = (verticalInset * resources.displayMetrics.density).roundToInt()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.STROKE
@@ -717,12 +821,19 @@ private abstract class ActionGlyphButton(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
 
-    init { isClickable = true }
+    init {
+        isClickable = true
+        if (glass != null) {
+            background = InsetDrawable(glass, glassInset, glassVerticalInset, glassInset, glassVerticalInset)
+        }
+    }
 
     final override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val radius = minOf(width.toFloat(), height.toFloat(), dp(40f)) * 0.28f
-        drawGlyph(canvas, paint, width / 2f, height / 2f, radius)
+        val cx = width / 2f + (glass?.contentOffsetX ?: 0f)
+        val cy = height / 2f + (glass?.contentOffsetY ?: 0f)
+        drawGlyph(canvas, paint, cx, cy, radius * (glass?.contentScale ?: 1f))
     }
 
     abstract fun drawGlyph(canvas: Canvas, paint: Paint, cx: Float, cy: Float, radius: Float)
@@ -730,13 +841,22 @@ private abstract class ActionGlyphButton(context: Context) : View(context) {
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
 }
 
-private class AppSearchButton(context: Context) : ActionGlyphButton(context) {
+private class AppSearchButton(context: Context) :
+    ActionGlyphButton(context, inset = 2, verticalInset = 4, drawGlass = false) {
+    val lensDiameter: Float get() = minOf(width - 2 * glassInset, height - 2 * glassVerticalInset).toFloat()
+
+    var onPressChanged: (() -> Unit)? = null
     var progress = 0f
         set(value) {
             if (field == value) return
             field = value
             invalidate()
         }
+
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        onPressChanged?.invoke()
+    }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)

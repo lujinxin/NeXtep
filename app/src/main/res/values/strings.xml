@@ -100,6 +100,11 @@
     <string name="about_compatibility">This project integrates with the system UI through LSPosed and keeps your phone’s original launcher. Some features may need adjustments after system updates.</string>
     <string name="about_credits">License · Apache License 2.0\nAuthor · lujinxin (Jensen Lu)</string>
     <string name="acknowledgements_title">Acknowledgements</string>
+    <string name="open_source_title">Open-source acknowledgements</string>
+    <string name="open_source_qyin">Adds liquid glass press and toggle animations to buttons, switches and other controls</string>
+    <string name="open_source_miuix">A UI component library for Compose Multiplatform</string>
+    <string name="open_source_lunar">A Java library for Gregorian and Chinese lunar calendar conversion, solar terms and holidays</string>
+    <string name="open_source_libxposed">A modern, type-safe API for developing Xposed modules</string>
     <string name="acknowledgements_summary">Thanks to everyone who shared suggestions and helped test NeXtep.</string>
     <string name="update_current_version">Current version %1$s (%2$d)\nTap Check for updates to find the latest version.</string>
     <string name="update_title">App updates</string>
@@ -127,6 +132,8 @@
     <string name="media_play">Play</string>
     <string name="media_pause">Pause</string>
     <string name="window_layout_pending">The small-window layout is not ready. Try again later.</string>
+    <string name="window_add_to_slot">Add app to small window</string>
+    <string name="window_add_to_slot_hint">Open an app in the main window, or center an app card in system Recents.</string>
     <string name="recent_add_failed">Unable to add this recent task to a small window. Select it again and retry.</string>
     <string name="window_backgrounded">Moved to background</string>
     <string name="window_swap_incomplete">Swap incomplete. Attempted to restore the original windows.</string>
@@ -181,4 +188,15 @@
     <string name="top_apps_search_empty">No matching apps</string>
     <string name="top_apps_search_setting_title">App search</string>
     <string name="top_apps_search_setting_summary">Show a search button at the start of the App strip.</string>
+    <string name="control_page_app">App</string>
+    <string name="control_app_capture">Show app here</string>
+    <string name="control_app_return">Return to main window</string>
+    <string name="control_app_background">Send to background</string>
+    <string name="control_app_menu">App controls</string>
+    <string name="control_app_waiting">Open an app in the main window first.</string>
+    <string name="control_app_current">Current app: %1$s</string>
+    <string name="control_app_open_failed">Could not move the app to the control area.</string>
+    <string name="control_app_return_failed">Could not return the app to the main window.</string>
+    <string name="control_app_background_failed">Could not send the app to the background.</string>
+    <string name="control_app_input_unavailable">Touch input for this app is unavailable.</string>
 </resources>

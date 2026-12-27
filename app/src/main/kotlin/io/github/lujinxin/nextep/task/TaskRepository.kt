@@ -69,7 +69,14 @@ class TaskRepository(context: Context) {
         val userId: Int?,
         val vendorWindowed: Boolean = false,
         val visible: Boolean? = null,
-    )
+        internal val letterboxBounds: Rect? = null,
+        // Login and resolver activities can temporarily belong to a different package.
+        internal val baseComponent: ComponentName = component,
+    ) {
+        internal fun sameBaseApp(other: TaskSnapshot): Boolean =
+            userId != null && userId >= 0 && userId == other.userId &&
+                baseComponent.packageName == other.baseComponent.packageName
+    }
 
     private val activityManager = context.getSystemService(ActivityManager::class.java)
 
@@ -110,18 +117,18 @@ class TaskRepository(context: Context) {
         NeXtepLog.info("task_repository", "Brought taskId=$taskId to front")
     }
 
+    fun runningTasks(): List<TaskSnapshot> = queryRunningTasks().onFailure {
+        NeXtepLog.error("task_repository", "Running task query failed", it)
+    }.getOrDefault(emptyList())
+
     @Suppress("DEPRECATION")
-    fun runningTasks(): List<TaskSnapshot> = try {
+    internal fun queryRunningTasks(letterboxDisplayId: Int? = null): Result<List<TaskSnapshot>> = runCatching {
         WorkspaceEnergyDiagnostics.taskQueries.incrementAndGet()
-        activityManager?.getRunningTasks(MAX_TASK_QUERY)
-            ?.mapNotNull(::snapshot)
-            .orEmpty()
-    } catch (error: Throwable) {
-        NeXtepLog.error("task_repository", "Running task query failed", error)
-        emptyList()
+        checkNotNull(activityManager) { "ActivityManager unavailable" }
+            .getRunningTasks(MAX_TASK_QUERY).mapNotNull { snapshot(it, letterboxDisplayId) }
     }
 
-    private fun snapshot(info: ActivityManager.RunningTaskInfo): TaskSnapshot? {
+    private fun snapshot(info: ActivityManager.RunningTaskInfo, letterboxDisplayId: Int?): TaskSnapshot? {
         val component = info.topActivity ?: info.baseActivity ?: return null
         val windowState = TaskInfoCompat.readWindowState(info) ?: return null
         TaskSurfaceCompat.observeTaskState(info.taskId, windowState)
@@ -137,6 +144,10 @@ class TaskRepository(context: Context) {
             userId = TaskInfoCompat.readUserId(info),
             vendorWindowed = windowState.vendorWindowed,
             visible = TaskInfoCompat.isVisible(info),
+            letterboxBounds = if (windowState.displayId == letterboxDisplayId) {
+                TaskInfoCompat.readLetterboxBounds(info, windowState.bounds)
+            } else null,
+            baseComponent = info.baseActivity ?: info.baseIntent.component ?: component,
         )
     }
 

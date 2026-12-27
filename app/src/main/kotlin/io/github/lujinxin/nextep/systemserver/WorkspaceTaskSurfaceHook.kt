@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.view.SurfaceControl
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.lujinxin.nextep.display.CONTROL_AREA_APP_DISPLAY_NAME
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.workspace.SystemServerWorkspaceBridge
 import java.util.Collections
@@ -13,7 +14,7 @@ import java.util.WeakHashMap
 /** Apply destination coordinates within reparent, before either task becomes visible. */
 internal object WorkspaceTaskSurfaceHook {
     private val promotedTasks = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
-    private val slotTasks = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+    private val auxiliaryTasks = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     private val setMatrix by lazy {
         SurfaceControl.Transaction::class.java.getDeclaredMethod("setMatrix", SurfaceControl::class.java,
             Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
@@ -28,24 +29,24 @@ internal object WorkspaceTaskSurfaceHook {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val task = chain.thisObject ?: return chain.proceed()
                     val destination = chain.args.firstOrNull()
-                    val fromSlot = runCatching {
+                    val fromAuxiliary = runCatching {
                         val source = call(task, "getDisplayContent") ?: return@runCatching false
-                        isSlotDisplay(source)
+                        isWorkspaceAuxiliaryDisplay(source)
                     }.getOrDefault(false)
                     promotedTasks.remove(task)
-                    slotTasks.remove(task)
+                    auxiliaryTasks.remove(task)
                     val result = chain.proceed()
                     runCatching {
                         if (destination == null) return@runCatching
                         when {
-                            isSlotDisplay(destination) -> {
+                            isWorkspaceAuxiliaryDisplay(destination) -> {
                                 // Keep the outgoing snapshot fitted while it still
                                 // belongs to display 0. The native finish transaction
-                                // reparents and resets it to slot coordinates together.
-                                slotTasks[task] = true
+                                // reparents and resets it to the destination coordinates together.
+                                auxiliaryTasks[task] = true
                                 return@runCatching
                             }
-                            fromSlot && call(destination, "getDisplayId") == 0 -> promotedTasks[task] = true
+                            fromAuxiliary && call(destination, "getDisplayId") == 0 -> promotedTasks[task] = true
                             else -> return@runCatching
                         }
                         val leash = call(task, "getSurfaceControl") as? SurfaceControl ?: return@runCatching
@@ -66,7 +67,7 @@ internal object WorkspaceTaskSurfaceHook {
                 val result = chain.proceed()
                 runCatching {
                     val task = chain.args.getOrNull(1) ?: return@runCatching
-                    if (!promotedTasks.containsKey(task) && !slotTasks.containsKey(task)) return@runCatching
+                    if (!promotedTasks.containsKey(task) && !auxiliaryTasks.containsKey(task)) return@runCatching
                     val transaction = chain.args[0] as? SurfaceControl.Transaction ?: return@runCatching
                     val leash = chain.args[2] as? SurfaceControl ?: return@runCatching
                     if (call(task, "getSurfaceControl") !== leash) return@runCatching
@@ -85,11 +86,11 @@ internal object WorkspaceTaskSurfaceHook {
         if (extra != null && call(extra, "getScenario") in setOf(1, 2)) {
             // ColorOS native floating tasks may still report fullscreen windowing mode.
             promotedTasks.remove(task)
-            slotTasks.remove(task)
+            auxiliaryTasks.remove(task)
             return
         }
         val display = call(task, "getDisplayContent") ?: return
-        if (slotTasks.containsKey(task) && isSlotDisplay(display)) {
+        if (auxiliaryTasks.containsKey(task) && isWorkspaceAuxiliaryDisplay(display)) {
             // The virtual display is already scaled by its TextureView. Applying
             // the main transform here scales twice and exposes wallpaper at top/left.
             setMatrix.invoke(transaction, leash, 1f, 0f, 0f, 1f)
@@ -107,9 +108,10 @@ internal object WorkspaceTaskSurfaceHook {
         transaction.setPosition(leash, geometry.contentTranslationX, geometry.contentTranslationY)
     }
 
-    private fun isSlotDisplay(display: Any): Boolean {
+    private fun isWorkspaceAuxiliaryDisplay(display: Any): Boolean {
         val info = call(display, "getDisplayInfo") ?: return false
-        return (field(info, "name") as? String)?.startsWith("NeXtep-slot-") == true
+        val name = field(info, "name") as? String ?: return false
+        return name == CONTROL_AREA_APP_DISPLAY_NAME || name.startsWith("NeXtep-slot-")
     }
 
     private fun field(target: Any, name: String): Any? =

@@ -7,7 +7,7 @@
 - Gradle Wrapper 9.5.0, included in this repository
 - Android Gradle Plugin 9.3.0
 
-The application is written in Kotlin with JVM 17 bytecode compatibility. The project targets API 36, has a minimum API of 35, and resolves dependencies from Google Maven and Maven Central.
+The application uses Kotlin and Java with JVM 17 bytecode compatibility. The project targets API 36 and requires at least API 34. Android 14 and 15 support is experimental. Gradle resolves dependencies from Google Maven and Maven Central.
 
 Create `local.properties` locally if Android Studio does not generate it:
 

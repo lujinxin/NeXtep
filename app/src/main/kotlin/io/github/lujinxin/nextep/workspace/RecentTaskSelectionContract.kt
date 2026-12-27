@@ -31,6 +31,9 @@ object RecentTaskSelectionContract {
     const val RESULT_SELECTED = 35_102
     const val RESULT_UNAVAILABLE = 35_103
 
+    internal fun supportsLauncher(packageName: String?): Boolean =
+        packageName == "com.android.launcher" || packageName == "com.oplus.launcher"
+
     fun query(context: Context, callback: (RecentTaskSelection) -> Unit) {
         val handler = Handler(Looper.getMainLooper())
         var complete = false

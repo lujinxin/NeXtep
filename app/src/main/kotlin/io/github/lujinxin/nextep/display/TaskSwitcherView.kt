@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
@@ -14,7 +15,11 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
+import io.github.lujinxin.nextep.R
+import io.github.lujinxin.nextep.config.AppLanguage
 import io.github.lujinxin.nextep.logging.NeXtepLog
+import io.github.lujinxin.nextep.systemui.WorkspaceGlassDrawable
+import io.github.lujinxin.nextep.systemui.WorkspaceGlassWallpaper
 import io.github.lujinxin.nextep.workspace.SidebarSide
 
 class TaskSwitcherView(
@@ -37,10 +42,20 @@ class TaskSwitcherView(
         private set
 
     private val statusView = TextView(context).apply {
+        text = "+"
+        contentDescription = AppLanguage.string(context, R.string.window_add_to_slot)
         setTextColor(Color.WHITE)
         textSize = 20f
         gravity = Gravity.CENTER
-        background = statusBackground()
+        isFocusable = true
+        setOnClickListener { this@TaskSwitcherView.performClick() }
+    }
+    private val addButtonGlass = WorkspaceGlassDrawable(
+        resources.displayMetrics.density, material = 0.04f, wallpaper = WorkspaceGlassWallpaper(statusView),
+    ).also {
+        // Leave space for the lens to expand inside the existing touch target.
+        statusView.background = InsetDrawable(it, dp(9))
+        statusView.setPadding(0, 0, 0, dp(2))
     }
     private var listener: Listener? = null
     private var busy = false
@@ -68,17 +83,14 @@ class TaskSwitcherView(
         addView(textureView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(
             statusView,
-            LayoutParams(dp(30), dp(30), Gravity.CENTER),
+            LayoutParams(dp(48), dp(48), Gravity.CENTER),
         )
         showState(SlotState.Empty)
         setOnDragListener { _, event -> handleDrag(event) }
         setOnClickListener {
             // The coordinator serializes exchanges and retains the latest selection.
             // Filtering busy taps here prevents that queue from ever receiving them.
-            if (currentState is SlotState.Ready || currentState is SlotState.Occupied ||
-                currentState is SlotState.Failed) {
-                listener?.onSlotClicked(slotIndex)
-            }
+            listener?.onSlotClicked(slotIndex)
         }
         setOnLongClickListener {
             val occupied = currentState as? SlotState.Occupied
@@ -112,6 +124,7 @@ class TaskSwitcherView(
     fun cancelBackgroundSwipe() = backgroundSwipe.cancel()
     fun acceptsAppDrop() = !busy && currentState is SlotState.Ready
     fun setDropHighlighted(highlighted: Boolean) {
+        setAddButtonHighlighted(highlighted)
         foreground = if (highlighted) GradientDrawable().apply {
             setColor(Color.argb(35, 62, 190, 198))
             setStroke(dp(2), Color.rgb(80, 216, 224))
@@ -195,7 +208,7 @@ class TaskSwitcherView(
         }
     }
 
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = true
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = currentState is SlotState.Occupied
 
     fun capturePreview(width: Int = textureView.width, height: Int = textureView.height): Bitmap? = runCatching {
         io.github.lujinxin.nextep.monitoring.WorkspaceEnergyDiagnostics.previewCaptures.incrementAndGet()
@@ -225,6 +238,7 @@ class TaskSwitcherView(
 
     override fun onDetachedFromWindow() {
         acceptsContentDrag = false
+        setDropHighlighted(false)
         backgroundSwipe.cancel()
         finishDrag()
         super.onDetachedFromWindow()
@@ -262,18 +276,14 @@ class TaskSwitcherView(
         }
         DragEvent.ACTION_DRAG_ENTERED -> {
             if (!busy) {
-                if (currentState is SlotState.Occupied) {
-                    foreground = GradientDrawable().apply {
-                        setColor(Color.argb(35, 62, 190, 198))
-                        setStroke(dp(2), Color.rgb(80, 216, 224))
-                    }
-                } else showReady(highlighted = true)
+                if (currentState is SlotState.Occupied) setDropHighlighted(true)
+                else setAddButtonHighlighted(true)
             }
             true
         }
         DragEvent.ACTION_DRAG_EXITED -> {
+            setDropHighlighted(false)
             showState(currentState)
-            foreground = null
             true
         }
         DragEvent.ACTION_DROP -> {
@@ -297,7 +307,7 @@ class TaskSwitcherView(
             handled
         }
         DragEvent.ACTION_DRAG_ENDED -> {
-            foreground = null
+            setDropHighlighted(false)
             if (!busy) showState(currentState)
             if ((event.localState as? SlotTaskDrag)?.slotIndex == slotIndex) finishDrag()
             true
@@ -308,7 +318,7 @@ class TaskSwitcherView(
 
     private fun SlotState.inDragTargetStates(): Boolean = this is SlotState.Ready || this is SlotState.Occupied
 
-    private fun showReady(highlighted: Boolean = false, animated: Boolean = false) {
+    private fun showReady(animated: Boolean) {
         textureView.animate().cancel()
         if (animated) {
             textureView.animate()
@@ -323,14 +333,6 @@ class TaskSwitcherView(
             textureView.scaleX = 1f
             textureView.scaleY = 1f
         }
-        statusView.text = "+"
-        statusView.textSize = 20f
-        statusView.setPadding(0, 0, 0, dp(2))
-        statusView.layoutParams = LayoutParams(dp(30), dp(30), Gravity.CENTER)
-        statusView.background = statusBackground(
-            if (highlighted) Color.argb(210, 28, 112, 121) else Color.argb(158, 22, 40, 48),
-        )
-        statusView.animate().cancel()
         // Empty slots remain actionable when a buffer or animation is interrupted.
         setStatusVisible(true)
     }
@@ -366,11 +368,9 @@ class TaskSwitcherView(
         statusView.scaleY = 1f
     }
 
-    private fun statusBackground(color: Int = Color.argb(158, 22, 40, 48)) =
-        GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(color)
-        }
+    private fun setAddButtonHighlighted(highlighted: Boolean) {
+        addButtonGlass.setHighlight(highlighted)
+    }
 
     private fun createTextureView(): TextureView = TextureView(context)
 

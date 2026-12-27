@@ -81,6 +81,22 @@ object TaskInfoCompat {
     fun isVisible(info: ActivityManager.RunningTaskInfo): Boolean? =
         readMember(info, listOf("isVisible"), listOf("isVisible")) as? Boolean
 
+    internal fun readLetterboxBounds(info: ActivityManager.RunningTaskInfo, taskBounds: Rect): Rect? {
+        val compat = readMember(info, listOf("appCompatTaskInfo"), emptyList()) ?: info
+        val bounds = readMember(compat, listOf("topActivityLetterboxBounds"), emptyList()) as? Rect
+        if (bounds != null) return Rect(bounds).takeUnless { it.isEmpty }
+
+        // Earlier Android versions report dimensions and reachability positions separately.
+        val width = readInt(compat, listOf("topActivityLetterboxWidth"), emptyList()) ?: return null
+        val height = readInt(compat, listOf("topActivityLetterboxHeight"), emptyList()) ?: return null
+        if (width !in 1..taskBounds.width() || height !in 1..taskBounds.height()) return null
+        val horizontal = readInt(compat, listOf("topActivityLetterboxHorizontalPosition"), emptyList())
+        val vertical = readInt(compat, listOf("topActivityLetterboxVerticalPosition"), emptyList())
+        val left = taskBounds.left + (taskBounds.width() - width) * (horizontal?.takeIf { it in 0..2 } ?: 1) / 2
+        val top = taskBounds.top + (taskBounds.height() - height) * (vertical?.takeIf { it in 0..2 } ?: 1) / 2
+        return Rect(left, top, left + width, top + height)
+    }
+
     fun userIdentifier(userHandle: UserHandle): Int? = readInt(
         target = userHandle,
         fieldNames = listOf("mHandle", "identifier"),

@@ -27,36 +27,7 @@ object SystemUiHook {
         HookGuard.run("workspace_recents_handoff") { WorkspaceRecentsTransitionHook.install(module, classLoader) }
         HookGuard.run("workspace_display_transition") { WorkspaceDisplayTransitionHook.install(module, classLoader) }
         HookGuard.run("workspace_pip_motion") { WorkspacePipMotionHook.install(module, classLoader) }
-        HookGuard.run("task_surface_ownership") {
-            val organizerClass = classLoader.loadClass("com.android.wm.shell.ShellTaskOrganizer")
-            val methods = organizerClass.declaredMethods.filter {
-                it.name in setOf("onTaskAppeared", "onTaskInfoChanged", "onTaskVanished") &&
-                    it.parameterTypes.firstOrNull() == android.app.ActivityManager.RunningTaskInfo::class.java
-            }
-            check(methods.map { it.name }.toSet().size == 3) { "Incomplete task ownership callbacks" }
-            methods.forEach { method ->
-                method.isAccessible = true
-                module.hook(method).intercept(object : io.github.libxposed.api.XposedInterface.Hooker {
-                    override fun intercept(chain: io.github.libxposed.api.XposedInterface.Chain): Any? {
-                        val info = chain.args.firstOrNull() as? android.app.ActivityManager.RunningTaskInfo
-                        if (info != null) HookGuard.run("task_surface_ownership_update") {
-                            if (method.name == "onTaskVanished") {
-                                io.github.lujinxin.nextep.framework.TaskSurfaceCompat.forgetTaskSurface(info.taskId)
-                            } else {
-                                io.github.lujinxin.nextep.framework.TaskSurfaceCompat.observeTaskInfo(
-                                    info, if (method.name == "onTaskAppeared") chain.args.getOrNull(1) else null,
-                                )
-                            }
-                        }
-                        val result = chain.proceed()
-                        // Coalesce callback bursts on the main looper; an idle
-                        // workspace no longer needs constant fast Binder polling.
-                        if (info != null) HookGuard.run("workspace_task_refresh") { SystemUiRuntime.onTasksChanged() }
-                        return result
-                    }
-                })
-            }
-        }
+        TaskOrganizerHook.install(module, classLoader)
         HookGuard.run("task_surface_transaction_guard") {
             val transactionClass = classLoader.loadClass("android.view.SurfaceControl\$Transaction")
             val methods = transactionClass.declaredMethods.filter {

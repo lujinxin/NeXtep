@@ -442,8 +442,13 @@ internal class MediaControlView(
             color = Color.argb(30, 255, 255, 255)
         }
         private var icon = initialIcon
+        private val glass = WorkspaceGlassDrawable(
+            density, material = if (initialIcon == PlaybackIcon.PLAY) 0.1f else 0.14f,
+            primary = initialIcon == PlaybackIcon.PLAY,
+        )
 
         init {
+            background = glass
             updateGlyph()
         }
 
@@ -457,6 +462,7 @@ internal class MediaControlView(
         fun setGlyphColor(color: Int) {
             if (glyphPaint.color == color) return
             glyphPaint.color = color
+            glass.setForegroundColor(color)
             feedbackPaint.color = ColorUtils.setAlphaComponent(color, 30)
             invalidate()
         }
@@ -492,12 +498,15 @@ internal class MediaControlView(
             super.onDraw(canvas)
             val size = minOf(24f * density, width.toFloat(), height.toFloat())
             if (size <= 0f) return
-            if (isEnabled && (isPressed || isFocused)) {
+            if (isEnabled && isFocused && !isInTouchMode) {
                 canvas.drawCircle(width / 2f, height / 2f,
                     minOf(18f * density, width / 2f, height / 2f), feedbackPaint)
             }
             val save = canvas.save()
-            canvas.translate((width - size) / 2f, (height - size) / 2f)
+            canvas.translate(
+                (width - size) / 2f + glass.contentOffsetX, (height - size) / 2f + glass.contentOffsetY,
+            )
+            canvas.scale(glass.contentScale, glass.contentScale, size / 2f, size / 2f)
             canvas.scale(size / 24f, size / 24f)
             canvas.drawPath(glyph, glyphPaint)
             canvas.restoreToCount(save)

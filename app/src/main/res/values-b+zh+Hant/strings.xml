@@ -92,6 +92,11 @@
     <string name="about_compatibility">本專案透過 LSPosed 接入系統介面，保留手機原有桌面。系統升級後，部分功能可能需要調整。</string>
     <string name="about_credits">開源授權 · Apache License 2.0\n作者 · lujinxin (Jensen Lu)</string>
     <string name="acknowledgements_title">致謝</string>
+    <string name="open_source_title">開源專案致謝</string>
+    <string name="open_source_qyin">為按鈕、開關等控制項提供液態玻璃按壓與切換動效</string>
+    <string name="open_source_miuix">適用於 Compose Multiplatform 的跨平台 UI 元件庫</string>
+    <string name="open_source_lunar">支援公曆與農曆互轉、節氣計算和節假日查詢的 Java 日曆函式庫</string>
+    <string name="open_source_libxposed">為 Xposed 模組開發提供型別安全的現代 API</string>
     <string name="acknowledgements_summary">感謝為 NeXtep 提出建議、協助測試的朋友。</string>
     <string name="update_current_version">目前版本 %1$s（%2$d）\n點選檢查更新以取得最新版本。</string>
     <string name="update_title">應用程式更新</string>
@@ -119,6 +124,8 @@
     <string name="media_play">播放</string>
     <string name="media_pause">暫停</string>
     <string name="window_layout_pending">小視窗配置尚未還原，請稍後重試</string>
+    <string name="window_add_to_slot">將應用程式加入小視窗</string>
+    <string name="window_add_to_slot_hint">請先在主視窗開啟應用程式，或在系統多工頁面將應用程式卡片移至螢幕中央</string>
     <string name="recent_add_failed">此背景工作暫時無法加入小視窗，請重新選擇後重試</string>
     <string name="window_backgrounded">已移至背景</string>
     <string name="window_swap_incomplete">交換未完成，已嘗試還原原視窗</string>
@@ -173,4 +180,15 @@
     <string name="top_apps_search_empty">沒有符合的應用程式</string>
     <string name="top_apps_search_setting_title">應用程式搜尋</string>
     <string name="top_apps_search_setting_summary">在 App 列開頭顯示搜尋按鈕。</string>
+    <string name="control_page_app">應用程式</string>
+    <string name="control_app_capture">在此顯示應用程式</string>
+    <string name="control_app_return">返回主視窗</string>
+    <string name="control_app_background">移入背景</string>
+    <string name="control_app_menu">應用程式操作</string>
+    <string name="control_app_waiting">請先在主視窗開啟應用程式。</string>
+    <string name="control_app_current">目前應用程式：%1$s</string>
+    <string name="control_app_open_failed">無法將應用程式移到上方控制區。</string>
+    <string name="control_app_return_failed">無法將應用程式移回主視窗。</string>
+    <string name="control_app_background_failed">無法將應用程式移入背景。</string>
+    <string name="control_app_input_unavailable">應用程式觸控暫時無法使用。</string>
 </resources>

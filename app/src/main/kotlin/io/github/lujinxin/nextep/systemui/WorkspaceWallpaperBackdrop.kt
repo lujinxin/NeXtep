@@ -5,13 +5,21 @@ import android.app.KeyguardManager
 import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.PowerManager
+import android.view.View
 import androidx.core.graphics.ColorUtils
+import com.qyin.liquidglass.GlassLens
 import io.github.lujinxin.nextep.logging.NeXtepLog
+import java.lang.ref.WeakReference
+import kotlin.math.roundToInt
 
 object WorkspaceWallpaperBackdrop {
     fun canCapture(context: Context): Boolean = runCatching {
@@ -132,6 +140,88 @@ object WorkspaceWallpaperBackdrop {
 
 }
 
+/** Maps the existing wallpaper layer into the glass view's coordinates without drawing other views. */
+internal class WorkspaceGlassWallpaper(private val view: View) {
+    private val localToPanel = Matrix()
+    private val panelToLocal = Matrix()
+    private val sampledTransform = Matrix()
+    private val sampledBounds = Rect()
+    private var sampledWallpaper: WeakReference<WallpaperCropDrawable>? = null
+    private var atlas: GlassLens.Atlas? = null
+    private var wallpaper: WeakReference<WallpaperCropDrawable>? = null
+    private val painter = GlassLens.Backdrop { canvas ->
+        wallpaper?.get()?.let { source ->
+            val save = canvas.save()
+            canvas.concat(panelToLocal)
+            canvas.clipRect(source.bounds)
+            source.draw(canvas)
+            canvas.restoreToCount(save)
+        }
+    }
+
+    fun sampledAtlas(left: Int, top: Int, right: Int, bottom: Int): GlassLens.Atlas? {
+        if (right <= left || bottom <= top) return null
+        val sameBounds = sampledBounds.left == left && sampledBounds.top == top &&
+            sampledBounds.right == right && sampledBounds.bottom == bottom
+        if (source() == null) return atlas.takeIf { sameBounds }
+        val source = wallpaper?.get() ?: return null
+        if (sameBounds && sampledWallpaper?.get() === source && sampledTransform == panelToLocal) return atlas
+
+        val density = view.resources.displayMetrics.density
+        val padding = (32f * density).roundToInt()
+        val width = right - left + padding * 2
+        val height = bottom - top + padding * 2
+        if (width > 4096 || height > 4096 || width.toLong() * height > 2_097_152L) return null
+        val x = left - padding
+        val y = top - padding
+        val patch = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Canvas(patch).apply {
+            translate(-x.toFloat(), -y.toFloat())
+            concat(panelToLocal)
+            source.drawSample(this)
+        }
+        // Keep both textures stable after handing them to the render thread.
+        val divisor = (18f * density).roundToInt().coerceAtLeast(1)
+        val frosted = Bitmap.createScaledBitmap(patch, (width / divisor).coerceAtLeast(1),
+            (height / divisor).coerceAtLeast(1), true)
+        return GlassLens.Atlas(patch, frosted, x.toFloat(), y.toFloat()).also {
+            sampledBounds.set(left, top, right, bottom)
+            sampledTransform.set(panelToLocal)
+            sampledWallpaper = WeakReference(source)
+            atlas = it
+        }
+    }
+
+    fun releaseAtlas() {
+        atlas = null
+        sampledWallpaper = null
+    }
+
+    fun source(): GlassLens.Backdrop? {
+        localToPanel.reset()
+        var child = view
+        while (true) {
+            val parent = child.parent as? View ?: return null
+            if (parent is WorkspacePanelHost) {
+                parent.trackGlassBackdrop(view)
+                val backdrop = child.background as? WallpaperCropDrawable ?: return null
+                if (!backdrop.canSample || backdrop.bounds.isEmpty || !localToPanel.invert(panelToLocal)) return null
+                if (wallpaper?.get() !== backdrop) wallpaper = WeakReference(backdrop)
+                return painter
+            }
+            localToPanel.postConcat(child.matrix)
+            // A retained page can record its glass while still outside the panel.
+            // Sample at its settled position so the sliding display list never captures empty pixels.
+            val pageTranslationX = if (parent is ControlAreaPager) child.translationX else 0f
+            localToPanel.postTranslate(
+                child.left - parent.scrollX - pageTranslationX,
+                (child.top - parent.scrollY).toFloat(),
+            )
+            child = parent
+        }
+    }
+}
+
 private class WallpaperCropDrawable(
     private val bitmap: Bitmap?,
     private val originX: Int,
@@ -139,8 +229,17 @@ private class WallpaperCropDrawable(
     private val strength: Int,
     private val quarterTurns: Int,
 ) : Drawable() {
+    val canSample: Boolean
+        get() = bitmap != null && !bitmap.isRecycled && bitmap.config != Bitmap.Config.HARDWARE
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         colorFilter = null
+    }
+
+    private val samplePaint by lazy {
+        Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            shader = BitmapShader(checkNotNull(bitmap), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
     }
 
     // Blur the original full-resolution wallpaper with Android's GPU blur.
@@ -168,12 +267,7 @@ private class WallpaperCropDrawable(
         }
         val save = canvas.save()
         canvas.clipRect(bounds)
-        canvas.translate((bounds.left - originX).toFloat(), (bounds.top - originY).toFloat())
-        when (quarterTurns) {
-            1 -> { canvas.translate(0f, source.width.toFloat()); canvas.rotate(-90f) }
-            2 -> { canvas.translate(source.width.toFloat(), source.height.toFloat()); canvas.rotate(180f) }
-            3 -> { canvas.translate(source.height.toFloat(), 0f); canvas.rotate(90f) }
-        }
+        positionWallpaper(canvas, source)
         val node = blurredWallpaper
         if (node != null && canvas.isHardwareAccelerated) {
             node.alpha = paint.alpha / 255f
@@ -183,6 +277,25 @@ private class WallpaperCropDrawable(
         }
         canvas.restoreToCount(save)
         drawTint(canvas)
+    }
+
+    fun drawSample(canvas: Canvas) {
+        val source = bitmap ?: return
+        val save = canvas.save()
+        positionWallpaper(canvas, source)
+        // Extend wallpaper pixels at the screen edge so refraction never reads an empty patch.
+        canvas.drawPaint(samplePaint)
+        canvas.restoreToCount(save)
+        drawTint(canvas)
+    }
+
+    private fun positionWallpaper(canvas: Canvas, source: Bitmap) {
+        canvas.translate((bounds.left - originX).toFloat(), (bounds.top - originY).toFloat())
+        when (quarterTurns) {
+            1 -> { canvas.translate(0f, source.width.toFloat()); canvas.rotate(-90f) }
+            2 -> { canvas.translate(source.width.toFloat(), source.height.toFloat()); canvas.rotate(180f) }
+            3 -> { canvas.translate(source.height.toFloat(), 0f); canvas.rotate(90f) }
+        }
     }
 
     private fun drawTint(canvas: Canvas) {

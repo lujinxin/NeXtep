@@ -92,6 +92,11 @@
     <string name="about_compatibility">本项目通过 LSPosed 接入系统界面，保留手机原有桌面。系统升级后，部分功能可能需要适配。</string>
     <string name="about_credits">开源协议 · Apache License 2.0\n作者 · lujinxin (Jensen Lu)</string>
     <string name="acknowledgements_title">致谢</string>
+    <string name="open_source_title">开源项目致谢</string>
+    <string name="open_source_qyin">为按钮、开关等控件提供液态玻璃按压和切换动效</string>
+    <string name="open_source_miuix">面向 Compose Multiplatform 的跨平台 UI 组件库</string>
+    <string name="open_source_lunar">支持公历与农历互转、节气计算和节假日查询的 Java 日历库</string>
+    <string name="open_source_libxposed">为 Xposed 模块开发提供类型安全的现代 API</string>
     <string name="acknowledgements_summary">感谢为 NeXtep 提出建议、帮助测试的朋友。</string>
     <string name="update_current_version">当前版本 %1$s（%2$d）\n点击检查更新以获取最新版本。</string>
     <string name="update_title">应用更新</string>
@@ -119,6 +124,8 @@
     <string name="media_play">播放</string>
     <string name="media_pause">暂停</string>
     <string name="window_layout_pending">小窗布局暂未恢复，请稍后重试</string>
+    <string name="window_add_to_slot">将应用加入小窗</string>
+    <string name="window_add_to_slot_hint">请先在主窗打开应用，或在系统多任务页将应用卡片移到屏幕中间</string>
     <string name="recent_add_failed">该后台任务暂时无法加入小窗，请重新选择后重试</string>
     <string name="window_backgrounded">已移到后台</string>
     <string name="window_swap_incomplete">交换未完成，已尝试恢复原窗口</string>
@@ -173,4 +180,15 @@
     <string name="top_apps_search_empty">没有匹配的应用</string>
     <string name="top_apps_search_setting_title">应用搜索</string>
     <string name="top_apps_search_setting_summary">在 App 栏开头显示搜索按钮。</string>
+    <string name="control_page_app">应用</string>
+    <string name="control_app_capture">在此显示应用</string>
+    <string name="control_app_return">返回主窗</string>
+    <string name="control_app_background">移入后台</string>
+    <string name="control_app_menu">应用操作</string>
+    <string name="control_app_waiting">请先在主窗打开应用。</string>
+    <string name="control_app_current">当前应用：%1$s</string>
+    <string name="control_app_open_failed">无法将应用移到上方控制区。</string>
+    <string name="control_app_return_failed">无法将应用移回主窗。</string>
+    <string name="control_app_background_failed">无法将应用移入后台。</string>
+    <string name="control_app_input_unavailable">应用触控暂不可用。</string>
 </resources>

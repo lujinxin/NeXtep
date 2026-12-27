@@ -1,50 +1,61 @@
 package io.github.lujinxin.nextep.systemui
 
-import android.animation.ValueAnimator
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.config.AppLanguage
 import io.github.lujinxin.nextep.workspace.WorkspaceControlMetrics
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Centered app mixer with vertical gain sliders and horizontal overflow scrolling. */
-internal class AppVolumeView(context: Context, private val backdropHost: View) : FrameLayout(context) {
+/** A fixed system media slider alongside the scrollable app mixer. */
+internal class AppVolumeView(context: Context) : FrameLayout(context) {
     private val controller by lazy { AppVolumeController.get(context) }
     private val cards = linkedMapOf<AppVolumeController.Key, VolumeCard>()
     private var selected = false
     private var workspaceVisible = false
     private var observing = false
     private var lightBackdrop = false
-    private var glassBackdrop: Drawable? = null
     private var deferred: AppVolumeController.Snapshot? = null
     private val listener: (AppVolumeController.Snapshot) -> Unit = { snapshot ->
         if (observing) render(snapshot)
     }
+    private val systemIcon = volumeIcon { controller.toggleSystemMute() }.apply {
+        isEnabled = false
+    }
+    private val systemSlider = VerticalVolumeSlider(context,
+        onStarted = { controller.beginSystemAdjustment() },
+        onChanged = { controller.setSystemVolume(it) },
+        onFinished = { controller.endSystemAdjustment() },
+    ).apply { bind(AppLanguage.string(context, R.string.control_volume_system), 0, false) }
+    private val systemCard = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, dp(4), 0, 0)
+        addView(systemSlider, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(systemIcon, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(ICON_SIZE_DP + 8)))
+    }
     private val row = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
-        setPadding(dp(10), dp(4), dp(10), 0)
+        gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+        setPadding(0, dp(4), 0, 0)
     }
     private val scroll = object : HorizontalScrollView(context) {
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -75,28 +86,33 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
             return super.onInterceptTouchEvent(event)
         }
     }.apply {
+        visibility = GONE
         isHorizontalScrollBarEnabled = false
         isFillViewport = true
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
         addView(row, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
-        setOnScrollChangeListener { _, _, _, _, _ -> invalidateBackdrop() }
+        setOnScrollChangeListener { _, x, _, _, _ ->
+            // Scroll moves each visible lens over a different part of the wallpaper.
+            for (card in cards.values) {
+                if (card.left < x + width && card.right > x) card.invalidateGlass()
+            }
+        }
     }
-    private val message = TextView(context).apply {
-        gravity = Gravity.CENTER
-        textSize = 14f
-        setTextColor(Color.WHITE)
-        setPadding(dp(20), 0, dp(20), 0)
-        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+    // Measure the mixer as one group. Only the apps scroll when it runs out of room.
+    private val mixer = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        addView(systemCard, LinearLayout.LayoutParams(dp(CARD_WIDTH_DP), LayoutParams.MATCH_PARENT))
+        addView(scroll, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
     }
 
     init {
-        row.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> invalidateBackdrop() }
-        val content = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
+        addView(mixer, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL).apply {
+            leftMargin = dp(8)
+            rightMargin = dp(8)
             topMargin = dp(WorkspaceControlMetrics.STATUS_HEIGHT_DP + 6)
             bottomMargin = dp(WorkspaceControlMetrics.APP_ICON_BOTTOM_INSET_DP)
-        }
-        addView(scroll, content)
-        addView(message, LayoutParams(content))
-        showMessage(R.string.control_volume_loading)
+        })
     }
 
     fun setWorkspaceVisible(visible: Boolean) {
@@ -111,15 +127,10 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
         updateObservation()
     }
 
-    fun onBackdropChanged(light: Boolean, wallpaper: Drawable?) {
+    fun setBackdropLight(light: Boolean) {
         lightBackdrop = light
-        glassBackdrop = wallpaper
+        systemSlider.setBackdropLight(light)
         cards.values.forEach { it.setBackdropLight(light) }
-        invalidateBackdrop()
-    }
-
-    fun invalidateBackdrop() {
-        cards.values.forEach { it.invalidateBackdrop() }
     }
 
     override fun onAttachedToWindow() {
@@ -135,6 +146,7 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
     fun canScrollHorizontallyAt(x: Float, y: Float, direction: Int): Boolean {
         val bounds = Rect()
         scroll.getHitRect(bounds)
+        bounds.offset(mixer.left, mixer.top)
         return scroll.visibility == VISIBLE && bounds.contains(x.toInt(), y.toInt()) && scroll.canScrollHorizontally(direction)
     }
 
@@ -142,7 +154,13 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
         val active = selected && workspaceVisible && isAttachedToWindow
         if (active && !observing) {
             observing = true
-            if (cards.isEmpty()) showMessage(R.string.control_volume_loading)
+            if (systemIcon.drawable == null) {
+                val manager = context.packageManager
+                val icon = runCatching { manager.getApplicationIcon("com.android.settings") }
+                    .recoverCatching { manager.getActivityIcon(Intent(Settings.ACTION_SETTINGS)) }.getOrNull()
+                if (icon != null) systemIcon.setImageDrawable(icon)
+                else systemIcon.setImageResource(android.R.drawable.ic_menu_preferences)
+            }
             controller.observe(listener)
         } else if (!active) stopObservation()
     }
@@ -155,6 +173,13 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
     }
 
     private fun render(snapshot: AppVolumeController.Snapshot) {
+        if (!systemSlider.tracking) {
+            val systemVolume = snapshot.systemVolume
+            val label = AppLanguage.string(context, R.string.control_volume_system)
+            systemIcon.bindMuteAction(label, systemVolume?.muted == true, systemVolume?.adjustable == true)
+            systemSlider.bind(label, systemVolume?.percent ?: 0, systemVolume?.adjustable == true,
+                accessibilityStep = systemVolume?.step ?: 5)
+        }
         if (cards.values.any { it.tracking }) {
             deferred = snapshot
             return
@@ -163,10 +188,9 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
         if (!snapshot.available || snapshot.entries.isEmpty()) {
             cards.clear()
             row.removeAllViews()
-            showMessage(if (snapshot.available) R.string.control_volume_empty else R.string.control_volume_unavailable)
+            scroll.visibility = GONE
             return
         }
-        message.visibility = GONE
         scroll.visibility = VISIBLE
         val entries = snapshot.entries.associateBy { it.key }
         // Keep the ordering of existing players when another app starts or stops.
@@ -180,28 +204,31 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
         }
     }
 
-    private fun showMessage(resource: Int) {
-        scroll.visibility = GONE
-        message.text = AppLanguage.string(context, resource)
-        message.visibility = VISIBLE
+    private fun volumeIcon(toggle: () -> Unit) = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        val inset = dp((CARD_WIDTH_DP - ICON_SIZE_DP) / 2)
+        setPadding(inset, dp(4), inset, dp(4))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { toggle() }
+    }
+
+    private fun ImageView.bindMuteAction(label: String, muted: Boolean, adjustable: Boolean) {
+        isEnabled = adjustable
+        alpha = if (adjustable) 1f else 0.45f
+        contentDescription = AppLanguage.string(context,
+            if (muted) R.string.control_volume_unmute else R.string.control_volume_mute, label)
     }
 
     private inner class VolumeCard(context: Context, key: AppVolumeController.Key) : LinearLayout(context) {
-        private val slider = VerticalVolumeSlider(context, backdropHost, { glassBackdrop },
+        private val slider = VerticalVolumeSlider(context,
             onStarted = { controller.beginAdjustment(key) }, onChanged = { controller.setVolume(key, it) },
             onFinished = {
                 controller.endAdjustment(key)
                 if (deferred != null && observing) controller.refreshNow()
                 deferred = null
             })
-        private val appIcon = ImageView(context).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            val inset = dp((CARD_WIDTH_DP - ICON_SIZE_DP) / 2)
-            setPadding(inset, dp(4), inset, dp(4))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { controller.toggleMute(key) }
-        }
+        private val appIcon = volumeIcon { controller.toggleMute(key) }
         val tracking: Boolean get() = slider.tracking
 
         init {
@@ -213,35 +240,31 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
         }
 
         fun bind(entry: AppVolumeController.Entry) {
-            slider.bind(entry)
+            slider.bind(AppLanguage.string(context, R.string.control_volume_app, entry.label), entry.volume, entry.controllable)
             appIcon.setImageDrawable(entry.icon)
-            appIcon.isEnabled = entry.controllable
-            appIcon.alpha = if (entry.controllable) 1f else 0.45f
-            appIcon.contentDescription = AppLanguage.string(context,
-                if (entry.volume == 0) R.string.control_volume_unmute else R.string.control_volume_mute, entry.label)
+            appIcon.bindMuteAction(entry.label, entry.volume == 0, entry.controllable)
         }
 
         fun setBackdropLight(light: Boolean) = slider.setBackdropLight(light)
 
-        fun invalidateBackdrop() = slider.invalidate()
+        fun invalidateGlass() = slider.invalidate()
     }
 
-    private class VerticalVolumeSlider(context: Context, backdropHost: View, backdrop: () -> Drawable?,
+    private class VerticalVolumeSlider(context: Context,
         private val onStarted: () -> Unit,
         private val onChanged: (Int) -> Unit, private val onFinished: () -> Unit) : View(context) {
         private val track = RectF()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         private val density = resources.displayMetrics.density
-        private val glass = AppVolumeGlass(this, backdropHost, backdrop)
+        private val glass = AppVolumeGlass(this)
         private var lightBackdrop = false
         private var value = 100
+        private var accessibilityStep = 5
         private var pointerId = MotionEvent.INVALID_POINTER_ID
         private var downX = 0f
         private var downY = 0f
         private var dragging = false
-        private var pressAmount = 0f
-        private var pressAnimator: ValueAnimator? = null
         val tracking: Boolean get() = pointerId != MotionEvent.INVALID_POINTER_ID
 
         init {
@@ -259,10 +282,11 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
             }
         }
 
-        fun bind(entry: AppVolumeController.Entry) {
-            isEnabled = entry.controllable
-            contentDescription = AppLanguage.string(context, R.string.control_volume_app, entry.label)
-            value = entry.volume
+        fun bind(label: CharSequence, percent: Int, enabled: Boolean, accessibilityStep: Int = 5) {
+            isEnabled = enabled
+            contentDescription = label
+            value = percent
+            this.accessibilityStep = accessibilityStep
             updateState()
         }
 
@@ -282,7 +306,7 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             if (track.isEmpty) return
-            glass.draw(canvas, track, value, pressAmount, lightBackdrop, isEnabled)
+            glass.draw(canvas, track, value, lightBackdrop, isEnabled)
             val darkText = lightBackdrop || (isEnabled && value >= 56)
             paint.color = if (darkText) Color.rgb(19, 27, 40) else Color.WHITE
             paint.setShadowLayer(density, 0f, 0.4f * density,
@@ -299,9 +323,6 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
 
         override fun onDetachedFromWindow() {
             if (tracking) finishTouch()
-            pressAnimator?.cancel()
-            pressAnimator = null
-            pressAmount = 0f
             glass.clear()
             super.onDetachedFromWindow()
         }
@@ -315,7 +336,7 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
                     downY = event.y
                     dragging = false
                     onStarted()
-                    animatePress(1f)
+                    glass.setPressed(true)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -371,8 +392,8 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
                     if (arguments == null || !arguments.containsKey(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)) return false
                     change(arguments.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE).roundToInt())
                 }
-                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> change(value + 5)
-                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> change(value - 5)
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> change(value + accessibilityStep)
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> change(value - accessibilityStep)
                 else -> return super.performAccessibilityAction(action, arguments)
             }
             return true
@@ -400,27 +421,10 @@ internal class AppVolumeView(context: Context, private val backdropHost: View) :
             pointerId = MotionEvent.INVALID_POINTER_ID
             dragging = false
             parent?.requestDisallowInterceptTouchEvent(false)
-            animatePress(0f)
+            glass.setPressed(false)
             onFinished()
         }
 
-        private fun animatePress(target: Float) {
-            pressAnimator?.cancel()
-            if (!ValueAnimator.areAnimatorsEnabled()) {
-                pressAmount = target
-                invalidate()
-                return
-            }
-            pressAnimator = ValueAnimator.ofFloat(pressAmount, target).apply {
-                duration = 160L
-                interpolator = DecelerateInterpolator()
-                addUpdateListener {
-                    pressAmount = it.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
-        }
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()

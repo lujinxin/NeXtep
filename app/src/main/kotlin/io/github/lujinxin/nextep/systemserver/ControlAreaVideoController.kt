@@ -108,6 +108,7 @@ internal object ControlAreaVideoController {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val slotOverlays = BilibiliSlotOverlayGuard()
     private val starting = AtomicBoolean(false)
     private val videoPackages = ConcurrentHashMap<String, Boolean>()
     private val packageQueries = ConcurrentHashMap.newKeySet<String>()
@@ -250,6 +251,13 @@ internal object ControlAreaVideoController {
         }
     }
 
+    fun onBilibiliSlotMove(display: Any, task: Any, destination: Any, uid: Int) {
+        if (service == null || SystemServerWorkspaceBridge.observedActiveGeometry() == null) return
+        val deadline = slotOverlays.begin(display, task, destination, uid) ?: return
+        // A persistent player must be released even if the display stops animating.
+        handler.postAtTime({ withWindowLock { requestTraversal() } }, deadline)
+    }
+
     /** Called at the end of DisplayContent.prepareSurfaces under the existing WM global lock. */
     fun prepare(
         display: Any,
@@ -258,6 +266,8 @@ internal object ControlAreaVideoController {
     ) {
         if (ControlVideoReflect.call(display, "getDisplayId") != 0) return
         initialize(display)
+        // This runs even when the upper video page has no active host.
+        slotOverlays.prepare(display, transaction)
         forgetExitedPip()
         val currentHost = host
         if (currentHost?.active != true || currentHost.surface?.isValid != true ||
@@ -1065,6 +1075,7 @@ internal object ControlAreaVideoController {
                 addPinned(task, window)
                 return@Consumer
             }
+            if (slotOverlays.isDeferred(window)) return@Consumer
             val owner = params.packageName?.takeIf(::externalPackage) ?: return@Consumer
             if (!videoPackage(owner)) return@Consumer
             source(window, owner, false, false, listOf(window))?.let(overlays::add)
