@@ -2,13 +2,13 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "NeXtep 2.3.1 项目架构",
+    "title": "NeXtep 2.3.2 项目架构",
     "locale": "zh-CN",
     "quality_profile": "showcase",
     "output": "docs/architecture/nextep-architecture.html",
     "repository": {
       "url": "https://github.com/lujinxin/NeXtep.git",
-      "revision": "6089aa2216b1c624e63ee2087d70e53632166898"
+      "revision": "75d90d1532a03161e023f7199ec091f6be632cff"
     },
     "views": [
       {
@@ -19,23 +19,25 @@
           "apk",
           "gesture",
           "runtime",
-          "windows"
+          "windows",
+          "upper-app"
         ],
-        "note": "四指由 system_server 识别，由 SystemUI 校验游戏、黑名单和屏幕状态后决定是否执行。"
+        "note": "system_server 识别四指手势。SystemUI 检查屏幕状态，并对主窗、可见小窗和上方应用统一执行游戏屏蔽与黑名单规则。"
       },
       {
         "id": "configuration",
-        "label": "配置与缓存",
+        "label": "配置与横幅修复",
         "focus": [
           "config",
           "runtime",
-          "shared"
+          "shared",
+          "banners"
         ],
-        "note": "配置优先 Binder，回退已验证快照及有序广播；Settings.Global 只共享工作区状态与布局。"
+        "note": "配置优先通过 Binder 查询，失败时依次尝试缓存和有序广播。高级页单独检测系统横幅开关，只有用户确认修复后，SystemUI 才能将关闭的开关重新打开。"
       },
       {
         "id": "presentation",
-        "label": "任务、分享、视频与音量",
+        "label": "五页控制区",
         "focus": [
           "windows",
           "main",
@@ -43,9 +45,10 @@
           "video",
           "video-dock",
           "android",
-          "app-volume"
+          "app-volume",
+          "upper-app"
         ],
-        "note": "控制区包含任务、功能、视频和应用音量页。视频支持上一集、下一集及返回来源；应用和分身根据完整 UID 独立调节音量。"
+        "note": "控制区有任务、功能、视频、应用和应用音量五页。上方应用在独立虚拟屏接收多点触控。视频沿用原生窗口，系统媒体总音量和应用增益分别调节。"
       },
       {
         "id": "energy",
@@ -56,7 +59,7 @@
           "runtime",
           "android"
         ],
-        "note": "页面可见且解锁时每 5 秒采样；整机电池与共享 SystemUI 负载不能归因为模块独立功耗。"
+        "note": "页面可见且解锁时每 5 秒采样。电池读数反映整机状态，SystemUI 进程由多个组件共享，无法据此得出模块独立功耗。"
       },
       {
         "id": "hosts",
@@ -66,9 +69,10 @@
           "launcher",
           "assistant",
           "multiapp",
-          "server"
+          "server",
+          "main"
         ],
-        "note": "桌面、负一屏、分身与 system_server 保持独立进程边界；HyperOS、MagicOS 桌面处于实验性适配阶段。"
+        "note": "Android 14 和 15 为实验性适配。ColorOS 17.6.3 桌面按屏幕位置识别居中任务。MagicOS 复用系统已有的任务组织器，跟踪小窗和主窗变化。"
       }
     ]
   },
@@ -95,14 +99,14 @@
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/SystemUiRuntime.kt",
-          "line": 325,
-          "end_line": 332,
+          "line": 335,
+          "end_line": 344,
           "label": "状态栏手势"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/AdvancedScreen.kt",
-          "line": 34,
-          "end_line": 40,
+          "line": 58,
+          "end_line": 64,
           "label": "外部命令"
         }
       ]
@@ -157,20 +161,20 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/SettingsRepository.kt",
-          "line": 72,
-          "end_line": 95,
-          "label": "保存页面开关和顺序并通知 SystemUI"
+          "line": 84,
+          "end_line": 114,
+          "label": "保存页面、搜索和手势配置"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/AdvancedScreen.kt",
-          "line": 48,
-          "end_line": 70,
-          "label": "打开能耗监测页面"
+          "line": 74,
+          "end_line": 86,
+          "label": "能耗监测和横幅修复入口"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/WorkspaceConfigContract.kt",
-          "line": 134,
-          "end_line": 179,
+          "line": 148,
+          "end_line": 191,
           "label": "配置查询与回退"
         }
       ]
@@ -191,20 +195,20 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/SystemUiRuntime.kt",
-          "line": 101,
-          "end_line": 278,
-          "label": "生命周期、手势装配与诊断应答"
+          "line": 187,
+          "end_line": 282,
+          "label": "工作区初始化、手势装配与横幅接收器注册"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/FourFingerGestureController.kt",
-          "line": 39,
-          "end_line": 83,
-          "label": "游戏黑名单与屏幕策略校验"
+          "line": 34,
+          "end_line": 67,
+          "label": "对主窗、小窗和上方应用校验四指手势策略"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/WorkspaceConfigContract.kt",
-          "line": 134,
-          "end_line": 179,
+          "line": 148,
+          "end_line": 191,
           "label": "Binder、快照与广播回退"
         }
       ]
@@ -213,10 +217,44 @@
       "id": "windows",
       "type": "frontend",
       "label": "工作区窗口与交互",
-      "sublabel": "四页控制区 · 顶部功能",
+      "sublabel": "五页控制区 · 滑动切换布局",
       "pos": [
-        960,
+        988,
         80
+      ],
+      "size": [
+        186,
+        74
+      ],
+      "sources": [
+        {
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaPager.kt",
+          "line": 43,
+          "end_line": 61,
+          "label": "任务、功能、视频、应用和应用音量五页"
+        },
+        {
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/WorkspaceActionButtons.kt",
+          "line": 113,
+          "end_line": 186,
+          "label": "左右布局按钮的滑动与跟手动画"
+        },
+        {
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/TopAppStripView.kt",
+          "line": 454,
+          "end_line": 553,
+          "label": "应用搜索与键盘焦点"
+        }
+      ]
+    },
+    {
+      "id": "banners",
+      "type": "security",
+      "label": "系统横幅通知修复",
+      "sublabel": "手动确认 · 写入后回读",
+      "pos": [
+        644,
+        275
       ],
       "size": [
         210,
@@ -224,22 +262,56 @@
       ],
       "sources": [
         {
-          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaPager.kt",
-          "line": 354,
-          "end_line": 395,
-          "label": "四页控制区与页面切换"
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/config/AdvancedScreen.kt",
+          "line": 125,
+          "end_line": 177,
+          "label": "高级页检测状态并请求用户确认"
         },
         {
-          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/WorkspaceHeaderPager.kt",
-          "line": 57,
-          "end_line": 74,
-          "label": "按保存顺序切换已启用功能"
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/trigger/BannerNotificationContract.kt",
+          "line": 26,
+          "end_line": 58,
+          "label": "核验来源、期限和开关状态，开启后回读"
         },
         {
-          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/TopAppStripView.kt",
-          "line": 371,
-          "end_line": 474,
-          "label": "应用搜索与键盘焦点"
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/trigger/BannerNotificationContract.kt",
+          "line": 60,
+          "end_line": 92,
+          "label": "分离查询与修复，有序广播携带调用身份"
+        }
+      ]
+    },
+    {
+      "id": "upper-app",
+      "type": "frontend",
+      "label": "上方应用页",
+      "sublabel": "独立虚拟屏 · 多点触控",
+      "pos": [
+        988,
+        275
+      ],
+      "size": [
+        186,
+        74
+      ],
+      "sources": [
+        {
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaAppView.kt",
+          "line": 398,
+          "end_line": 496,
+          "label": "按应用方向创建和接入虚拟显示"
+        },
+        {
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaAppInput.kt",
+          "line": 32,
+          "end_line": 117,
+          "label": "映射多指坐标并投递到目标显示"
+        },
+        {
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/display/SlotTaskCoordinator.kt",
+          "line": 602,
+          "end_line": 709,
+          "label": "应用移入上方、返回主窗或移入后台"
         }
       ]
     },
@@ -250,7 +322,7 @@
       "sublabel": "Display 0 · 主应用方向",
       "pos": [
         644,
-        300
+        475
       ],
       "size": [
         210,
@@ -268,6 +340,12 @@
           "line": 5,
           "end_line": 18,
           "label": "任务 Surface 呈现"
+        },
+        {
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/TaskOrganizerHook.kt",
+          "line": 16,
+          "end_line": 51,
+          "label": "在荣耀设备上观察系统已注册的任务组织器"
         }
       ]
     },
@@ -277,25 +355,25 @@
       "label": "三个实时小窗",
       "sublabel": "任务交换 · 拖拽分享 · 60Hz",
       "pos": [
-        960,
-        300
+        988,
+        475
       ],
       "size": [
-        210,
+        186,
         74
       ],
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/display/SlotTaskCoordinator.kt",
-          "line": 841,
-          "end_line": 892,
+          "line": 975,
+          "end_line": 1022,
           "label": "拖拽分享与任务交换"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/display/VirtualDisplayFactory.kt",
-          "line": 14,
-          "end_line": 29,
-          "label": "请求 60Hz 虚拟显示"
+          "line": 16,
+          "end_line": 42,
+          "label": "小窗和上方应用按需创建 60 Hz 虚拟显示"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/display/WorkspaceRefreshPolicy.kt",
@@ -312,7 +390,7 @@
       "sublabel": "Settings.Global · 状态 / 布局",
       "pos": [
         644,
-        630
+        805
       ],
       "size": [
         210,
@@ -321,14 +399,14 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/workspace/SystemServerWorkspaceBridge.kt",
-          "line": 23,
-          "end_line": 40,
+          "line": 25,
+          "end_line": 43,
           "label": "观察布局变更"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/workspace/SystemServerWorkspaceBridge.kt",
-          "line": 45,
-          "end_line": 69,
+          "line": 49,
+          "end_line": 82,
           "label": "发布布局和活动状态"
         }
       ]
@@ -339,30 +417,30 @@
       "label": "负一屏适配",
       "sublabel": "com.coloros.assistantscreen",
       "pos": [
-        960,
-        960
+        988,
+        1135
       ],
       "size": [
-        190,
+        166,
         74
       ],
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsLauncherHook.kt",
-          "line": 189,
-          "end_line": 189,
+          "line": 179,
+          "end_line": 181,
           "label": "独立宿主入口"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsLauncherHook.kt",
-          "line": 263,
-          "end_line": 273,
+          "line": 257,
+          "end_line": 292,
           "label": "按共享状态适配窗口"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsLauncherHook.kt",
-          "line": 381,
-          "end_line": 407,
+          "line": 375,
+          "end_line": 403,
           "label": "窗口附着与输入映射"
         }
       ]
@@ -374,7 +452,7 @@
       "sublabel": "ColorOS · HyperOS / MagicOS",
       "pos": [
         317,
-        960
+        1135
       ],
       "size": [
         210,
@@ -383,15 +461,15 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsHomeReturnTargetHook.kt",
-          "line": 24,
-          "end_line": 105,
-          "label": "转换返回桌面的图标坐标"
+          "line": 312,
+          "end_line": 341,
+          "label": "从横屏应用返回桌面时映射图标坐标"
         },
         {
-          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/ColorOsRecentTaskLocks.kt",
-          "line": 77,
-          "end_line": 110,
-          "label": "处理原生后台锁定与清理"
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/LauncherRecentTaskSelection.kt",
+          "line": 52,
+          "end_line": 130,
+          "label": "ColorOS 多任务页面定位居中卡片"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/launcher/FrameworkLauncherHook.kt",
@@ -408,7 +486,7 @@
       "sublabel": "Android 用户 · 减少分身选择",
       "pos": [
         644,
-        960
+        1135
       ],
       "size": [
         190,
@@ -436,7 +514,7 @@
       "sublabel": "输入法 · 导航 · 面板原生旋转",
       "pos": [
         40,
-        740
+        915
       ],
       "size": [
         210,
@@ -463,11 +541,11 @@
       "label": "Android 系统 API",
       "sublabel": "任务 · 图形 · 音频 · 电池",
       "pos": [
-        960,
-        740
+        988,
+        915
       ],
       "size": [
-        210,
+        186,
         74
       ],
       "sources": [
@@ -478,9 +556,9 @@
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/framework/TaskSurfaceCompat.kt",
-          "line": 269,
-          "label": "Surface 呈现",
-          "end_line": 269
+          "line": 294,
+          "label": "主任务 Surface 与进场动画",
+          "end_line": 338
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/monitoring/BatterySample.kt",
@@ -497,7 +575,7 @@
       "sublabel": "可见且解锁 · 5 秒采样",
       "pos": [
         317,
-        440
+        399
       ],
       "size": [
         190,
@@ -530,31 +608,31 @@
       "label": "控制区视频界面",
       "sublabel": "上/下一集 · 返回播放",
       "pos": [
-        960,
-        520
+        988,
+        695
       ],
       "size": [
-        210,
+        186,
         74
       ],
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaVideoView.kt",
-          "line": 423,
-          "end_line": 429,
+          "line": 436,
+          "end_line": 444,
           "label": "上一集与下一集命令"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaVideoView.kt",
-          "line": 131,
-          "end_line": 152,
+          "line": 126,
+          "end_line": 155,
           "label": "归还小窗或返回 App 播放"
         },
         {
-          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/workspace/ControlAreaVideoContract.kt",
-          "line": 42,
-          "end_line": 69,
-          "label": "宿主与控制命令协议"
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/ControlAreaVideoView.kt",
+          "line": 609,
+          "end_line": 687,
+          "label": "视频控制按钮与进度条动画、玻璃效果"
         }
       ]
     },
@@ -565,7 +643,7 @@
       "sublabel": "WM 触摸观察 · 有序确认",
       "pos": [
         317,
-        740
+        915
       ],
       "size": [
         190,
@@ -587,7 +665,7 @@
       "sublabel": "保留原窗口 · SurfaceControl",
       "pos": [
         644,
-        740
+        915
       ],
       "size": [
         210,
@@ -602,8 +680,8 @@
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemserver/ControlAreaVideoController.kt",
-          "line": 551,
-          "end_line": 573,
+          "line": 561,
+          "end_line": 584,
           "label": "展开画中画或调用原生返回控件"
         },
         {
@@ -617,11 +695,11 @@
     {
       "id": "app-volume",
       "type": "backend",
-      "label": "应用独立音量",
-      "sublabel": "应用 UID · 分身 · VolumeShaper",
+      "label": "媒体总音量与应用音量",
+      "sublabel": "系统媒体流 · 按 UID 调节",
       "pos": [
         644,
-        520
+        695
       ],
       "size": [
         210,
@@ -630,21 +708,21 @@
       "sources": [
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/AppVolumeController.kt",
-          "line": 108,
-          "end_line": 266,
-          "label": "每个 UID 的音量与播放器变更"
+          "line": 82,
+          "end_line": 205,
+          "label": "媒体总音量监听、调节、静音与恢复"
+        },
+        {
+          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/AppVolumeController.kt",
+          "line": 225,
+          "end_line": 301,
+          "label": "按完整 UID 关联活跃播放器并应用增益"
         },
         {
           "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/AppVolumeView.kt",
-          "line": 141,
-          "end_line": 181,
-          "label": "活跃应用的音量卡片"
-        },
-        {
-          "path": "app/src/main/kotlin/io/github/lujinxin/nextep/systemui/AppVolumeGlass.kt",
-          "line": 39,
-          "end_line": 70,
-          "label": "液态玻璃音量滑块"
+          "line": 175,
+          "end_line": 205,
+          "label": "媒体总音量与应用音量卡片"
         }
       ]
     }
@@ -662,10 +740,12 @@
     },
     {
       "kind": "security-group",
-      "label": "LSPosed：SystemUI 进程",
+      "label": "LSPosed · SystemUI 进程",
       "wraps": [
         "runtime",
         "windows",
+        "banners",
+        "upper-app",
         "main",
         "slots",
         "video",
@@ -675,7 +755,7 @@
     },
     {
       "kind": "security-group",
-      "label": "LSPosed：负一屏进程",
+      "label": "LSPosed · 负一屏进程",
       "wraps": [
         "assistant"
       ],
@@ -683,7 +763,7 @@
     },
     {
       "kind": "security-group",
-      "label": "LSPosed：Launcher 进程",
+      "label": "LSPosed · Launcher 进程",
       "wraps": [
         "launcher"
       ],
@@ -691,7 +771,7 @@
     },
     {
       "kind": "security-group",
-      "label": "LSPosed：分身进程",
+      "label": "LSPosed · 分身进程",
       "wraps": [
         "multiapp"
       ],
@@ -699,7 +779,7 @@
     },
     {
       "kind": "security-group",
-      "label": "LSPosed：system_server",
+      "label": "LSPosed · system_server",
       "wraps": [
         "server",
         "gesture",
@@ -766,6 +846,35 @@
       "to": "windows",
       "label": "窗口控制",
       "variant": "emphasis"
+    },
+    {
+      "id": "config-banners",
+      "from": "config",
+      "to": "banners",
+      "label": "签名权限校验",
+      "variant": "security"
+    },
+    {
+      "id": "runtime-banners",
+      "from": "runtime",
+      "to": "banners",
+      "label": "注册接收器"
+    },
+    {
+      "id": "windows-upper",
+      "from": "windows",
+      "to": "upper-app",
+      "label": "应用页面",
+      "variant": "emphasis"
+    },
+    {
+      "id": "upper-main",
+      "from": "upper-app",
+      "to": "main",
+      "label": "移入与返回",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
     },
     {
       "id": "runtime-main",
@@ -901,8 +1010,8 @@
       "to": "android",
       "label": "Surface",
       "labelAt": [
-        907,
-        767
+        921,
+        942
       ]
     },
     {
@@ -915,7 +1024,7 @@
       "id": "volume-android",
       "from": "app-volume",
       "to": "android",
-      "label": "播放配置/增益"
+      "label": "媒体流与增益"
     }
   ],
   "cards": [
@@ -923,16 +1032,16 @@
       "dot": "cyan",
       "title": "固定布局与独立转向",
       "items": [
-        "主应用在 Display 0 呈现；三个小窗使用保留的 VirtualDisplay",
+        "主应用留在 Display 0，三个小窗各用独立的虚拟显示",
         "面板以机身坐标固定，首帧投影与原生旋转配合，避免中间缓冲闪烁",
-        "视频画布独立转向；默认完整显示，手动铺满会裁切"
+        "视频画布独立转向。默认完整显示，手动铺满会裁切"
       ]
     },
     {
       "dot": "violet",
       "title": "手势与通信边界",
       "items": [
-        "四指请求需通过 SystemUI 的开关、游戏、黑名单及屏幕状态校验",
+        "四指手势的游戏屏蔽和黑名单覆盖主窗、可见小窗与上方应用",
         "配置、工作区控制、能耗查询和视频能力使用各自的通信与身份校验",
         "Surface/Binder 是临时宿主能力，不写入 Settings.Global"
       ]
@@ -942,7 +1051,7 @@
       "title": "按需诊断与运行开销",
       "items": [
         "监测页面离开或锁屏即停采，没有常驻能耗采样服务",
-        "电池净功率属于整机；CPU 读数覆盖共享的 SystemUI 进程",
+        "电池净功率属于整机。CPU 读数覆盖共享的 SystemUI 进程",
         "空闲任务轮询降频，合并刷新，小窗虚拟显示独立请求 60Hz"
       ]
     },
@@ -950,17 +1059,18 @@
       "dot": "rose",
       "title": "原生所有权与恢复",
       "items": [
-        "播放器继续负责播放；system_server 只接入并变换原生窗口 Surface",
-        "同一有效来源转屏时保持接入；锁屏、宿主失效或退出时归还原窗口",
-        "借用层级在归还提交确认前保留；原应用自身黑边不自动识别移除"
+        "播放器继续负责播放。system_server 只接入并变换原生窗口 Surface",
+        "同一有效来源转屏时保持接入。锁屏、宿主失效或退出时归还原窗口",
+        "借用层级在归还提交确认前保留。原应用自身黑边不自动识别移除"
       ]
     },
     {
       "dot": "cyan",
       "title": "功能页与最近任务",
       "items": [
-        "顶栏滑动切换监测与游戏；监测只在工作区功能页可见时采样",
-        "任务页直接恢复或拖入小窗；后台锁定状态由原生桌面维护"
+        "顶栏滑动切换监测与游戏。监测只在工作区功能页可见时采样",
+        "任务页直接恢复或拖入小窗。后台锁定状态由原生桌面维护",
+        "左右布局按钮支持跟手滑动，搜索框和操作按钮使用液态玻璃效果"
       ]
     },
     {
@@ -973,10 +1083,26 @@
     },
     {
       "dot": "cyan",
-      "title": "应用独立音量",
+      "title": "系统与应用音量",
       "items": [
-        "按照完整 UID 区分原应用与系统分身",
-        "通过独立播放器增益控制音量，跟踪换集后新建的播放器"
+        "AudioManager 调节系统媒体流，支持静音、恢复和实时同步",
+        "按完整 UID 区分应用与分身，跟踪播放器变化并单独设置增益"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "上方应用与触控",
+      "items": [
+        "主窗应用或横屏游戏可移入专用虚拟屏，多指坐标按画面位置和缩放换算",
+        "用户可将应用送回主窗或移入后台。锁屏时断开画面输出，退出工作区时移入后台"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "手动修复全局横幅",
+      "items": [
+        "高级页先查询状态，用户确认后才发送修复请求。SystemUI 校验签名权限、包名、UID 和请求期限",
+        "仅将 heads_up_notifications_enabled 从 0 改为 1 并回读，不修改应用通知渠道或勿扰设置"
       ]
     }
   ]
