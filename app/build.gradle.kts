@@ -15,7 +15,7 @@ android {
         minSdk = 34
         targetSdk = 36
         versionCode = 25
-        versionName = "2.3.2 beta1"
+        versionName = "2.3.2"
 
     }
 
