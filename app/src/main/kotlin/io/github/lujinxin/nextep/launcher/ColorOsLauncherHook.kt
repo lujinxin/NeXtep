@@ -18,6 +18,7 @@ import android.os.Process
 import android.os.UserHandle
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.systemui.SystemDialogLayoutController
+import io.github.lujinxin.nextep.workspace.RecentTaskSelectionContract
 import io.github.lujinxin.nextep.workspace.SystemServerWorkspaceBridge
 import io.github.lujinxin.nextep.xposed.HookGuard
 import io.github.libxposed.api.XposedInterface
@@ -26,7 +27,10 @@ import java.lang.reflect.Method
 
 object ColorOsLauncherHook {
     fun install(module: XposedModule, packageName: String, classLoader: ClassLoader) {
-        if (packageName == "com.android.launcher" || packageName == "com.oplus.launcher") {
+        if (RecentTaskSelectionContract.supportsLauncher(packageName)) {
+            HookGuard.run("launcher_recent_task_selection") {
+                LauncherRecentTaskSelection.install(module, classLoader)
+            }
             HookGuard.run("launcher_night_icon") { LauncherNightIconHook.install(module) }
             HookGuard.run("launcher_live_recents_card") { ColorOsRecentsCardHook.install(module, classLoader) }
             HookGuard.run("launcher_recents_card_touch") { ColorOsRecentsTouchHook.install(module, classLoader) }
@@ -99,22 +103,6 @@ object ColorOsLauncherHook {
                 val locks = ColorOsRecentTaskLocks(classLoader)
                 LauncherRuntime.recentTaskLocks = locks
                 HookGuard.run("launcher_recent_task_lock_observer") { locks.installObserver(module) }
-            }
-            HookGuard.run("launcher_recent_task_selection") {
-                val recents = classLoader.loadClass("com.android.quickstep.views.RecentsView")
-                listOf(
-                    recents.getDeclaredMethod("onAttachedToWindow"),
-                    recents.getDeclaredMethod("setOverviewStateEnabled", Boolean::class.javaPrimitiveType),
-                ).forEach { method ->
-                    method.isAccessible = true
-                    module.hook(method).intercept(object : XposedInterface.Hooker {
-                        override fun intercept(chain: XposedInterface.Chain): Any? {
-                            val result = chain.proceed()
-                            (chain.thisObject as? View)?.let(LauncherRecentTaskSelection::observe)
-                            return result
-                        }
-                    })
-                }
             }
             ColorOsHomeReturnTargetHook.install(module, classLoader, iconAnchor)
             HookGuard.run("launcher_workspace_home_gesture_animation") {

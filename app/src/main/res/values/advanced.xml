@@ -2,6 +2,20 @@
 <resources>
     <string name="navigation_advanced">Advanced</string>
     <string name="advanced_diagnostics_title">Runtime and diagnostics</string>
+    <string name="banner_title">Notification banners</string>
+    <string name="banner_off">System banners are off. You may hear a notification sound without seeing a banner.</string>
+    <string name="banner_on">System banners are on. If banners are missing, check app notification settings and Do Not Disturb.</string>
+    <string name="banner_check">Check</string>
+    <string name="banner_checking">Checking system banner settings…</string>
+    <string name="banner_repair">Repair</string>
+    <string name="banner_repairing">Turning on notification banners…</string>
+    <string name="banner_confirm_title">Turn on notification banners?</string>
+    <string name="banner_confirm_message">This turns on the system banner setting for all apps. Notification permissions, notification categories and Do Not Disturb settings stay unchanged.</string>
+    <string name="banner_confirm_action">Turn on</string>
+    <string name="banner_restored">Notification banners are now on.</string>
+    <string name="banner_unavailable">Could not connect to SystemUI. In LSPosed, select SystemUI for NeXtep, then restart your device.</string>
+    <string name="banner_unknown">Could not check the banner setting. No settings were changed.</string>
+    <string name="banner_failed">Could not confirm the repair. Check the banner setting again.</string>
     <string name="advanced_intro">Control small-window mode with Shell commands. Copy a command to use it in a gesture, shortcut, automation or terminal.</string>
     <string name="advanced_requirements_title">Before you start</string>
     <string name="advanced_requirements">Enable NeXtep in LSPosed and restart the device for it to take effect. Run the commands with Root permission while the phone is unlocked.</string>

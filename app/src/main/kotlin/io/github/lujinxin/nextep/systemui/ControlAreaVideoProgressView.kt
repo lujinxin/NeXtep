@@ -9,7 +9,6 @@ import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -19,6 +18,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import com.qyin.liquidglass.GlassLens
 import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.config.AppLanguage
 import io.github.lujinxin.nextep.workspace.ControlAreaVideoState
@@ -44,20 +44,21 @@ internal class ControlAreaVideoProgressView(
 
     private val elapsed = timeLabel(Gravity.START)
     private val duration = timeLabel(Gravity.END)
-    private val seekThumb = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(Color.WHITE)
-        setStroke(dp(2), Color.rgb(61, 185, 232))
-        setSize(dp(13), dp(13))
-    }
+    private val progressGlass = WorkspaceGlassDrawable(
+        resources.displayMetrics.density, material = 0.48f, kind = GlassLens.PANEL, animateGeometry = false,
+    )
+    private val seekThumb = WorkspaceGlassDrawable(
+        resources.displayMetrics.density, material = 0.3f, kind = GlassLens.THUMB,
+        widthPx = dp(22), heightPx = dp(15),
+    )
     private val slider = SeekBar(context).apply {
         max = PROGRESS_MAX
         progressDrawable = ProgressTrackDrawable(dp(3).toFloat())
         thumb = seekThumb
-        thumbOffset = dp(7)
+        thumbOffset = dp(11)
         splitTrack = false
         minHeight = dp(24)
-        setPadding(dp(7), 0, dp(7), 0)
+        setPadding(dp(11), 0, dp(11), 0)
         setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -115,13 +116,29 @@ internal class ControlAreaVideoProgressView(
     init {
         orientation = HORIZONTAL
         setPadding(dp(12), dp(2), dp(12), dp(2))
-        background = VideoGlassMaterial(resources.displayMetrics.density)
+        background = progressGlass
         elevation = dp(4).toFloat()
         elapsed.setPadding(0, 0, dp(3), 0)
         duration.setPadding(dp(3), 0, 0, 0)
         addView(elapsed, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
         addView(slider, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         addView(duration, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+    }
+
+    fun setGlassBackdrop(backdrop: WorkspaceSceneBackdrop) {
+        progressGlass.setScene(backdrop.sourceFor(this))
+        // The horizontal padding equals thumbOffset, so the thumb canvas shares the SeekBar origin.
+        seekThumb.setScene(backdrop.sourceFor(slider))
+    }
+
+    fun invalidateGlassBackdrop() {
+        invalidate()
+        slider.invalidate()
+    }
+
+    fun releaseGlassBackdrop() {
+        progressGlass.releaseScene()
+        seekThumb.releaseScene()
     }
 
     fun bind(next: ControlAreaVideoState) {
@@ -134,7 +151,7 @@ internal class ControlAreaVideoProgressView(
         if (slider.isEnabled != seekable) {
             slider.isEnabled = seekable
             slider.thumb = if (seekable) seekThumb else null
-            slider.thumbOffset = dp(7)
+            slider.thumbOffset = dp(11)
         }
         slider.contentDescription = AppLanguage.string(context, R.string.control_video_seek)
         duration.text = formatTime(next.durationMs)
@@ -147,9 +164,16 @@ internal class ControlAreaVideoProgressView(
 
     fun setControlsActive(value: Boolean) {
         active = value
+        slider.isFocusable = value
         if (!value) cancelTracking()
         if (!isTracking) renderProgress()
         scheduleTick()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // The timeline stays drawn during fade-out, but new touches go to the video view.
+        if (!active && event.actionMasked == MotionEvent.ACTION_DOWN) return false
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onAttachedToWindow() {
@@ -240,8 +264,8 @@ internal class ControlAreaVideoProgressView(
 
     private inner class ProgressTrackDrawable(private val thickness: Float) : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val trackColor = Color.argb(190, 222, 235, 245)
-        private val progressColor = Color.rgb(89, 202, 244)
+        private val trackColor = 0x49FFFFFF
+        private val progressColor = 0xFFBCF5E6.toInt()
         private val track = RectF()
         private val played = RectF()
 

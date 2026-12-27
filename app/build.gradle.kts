@@ -12,10 +12,10 @@ android {
 
     defaultConfig {
         applicationId = "io.github.lujinxin.nextep"
-        minSdk = 35
+        minSdk = 34
         targetSdk = 36
-        versionCode = 24
-        versionName = "2.3.1"
+        versionCode = 25
+        versionName = "2.3.2 beta1"
 
     }
 

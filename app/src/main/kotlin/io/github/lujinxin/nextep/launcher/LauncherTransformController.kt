@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.Display
 import android.view.WindowManager
 import android.graphics.Matrix
@@ -50,6 +51,9 @@ object LauncherTransformController {
         val decor: WeakReference<View>,
     )
     @Volatile private var animationViewport: AnimationViewport? = null
+    // Keep the last published layout across the brief release before HOME's first
+    // portrait draw. The animation thread must not query Settings during the spring.
+    @Volatile private var homeGeometry: WorkspaceGeometry? = null
     // ColorOS also reads the workspace gate from its launcher animation thread.
     @Volatile
     private var active = false
@@ -65,7 +69,10 @@ object LauncherTransformController {
             // Do not continue an animation whose endpoints belonged to the old layout.
             releaseViewportTransform(view)
             entryAnimationUntil = 0L
-            if (active) scheduleApply()
+            if (active) {
+                if (view === decorReference.get()) restoreBeforeDraw(view)
+                scheduleApply()
+            }
         }
     }
 
@@ -107,7 +114,9 @@ object LauncherTransformController {
     }
 
     fun attach(activity: android.app.Activity) {
-        activity.window?.decorView?.let(::attach)
+        val decor = activity.window?.decorView ?: return
+        attach(decor)
+        if (active && decorReference.get() === decor) restoreBeforeDraw(decor)
     }
 
     fun prepareForConfigurationChange(activity: android.app.Activity) {
@@ -118,7 +127,34 @@ object LauncherTransformController {
         // Reapply on the main queue after the complete OEM configuration callback.
         releaseViewportTransform(decor)
         entryAnimationUntil = 0L
+        restoreBeforeDraw(decor)
         scheduleApply()
+    }
+
+    // A posted reapply can miss the first HOME buffer after a game leaves display 0.
+    // Fit the new grid after layout, before it can draw at native full-screen size.
+    private var restoreGeneration = 0
+    private fun restoreBeforeDraw(decor: View) {
+        val observer = decor.viewTreeObserver
+        if (!observer.isAlive) return
+        val generation = ++restoreGeneration
+        val deadline = SystemClock.uptimeMillis() + 180L
+        observer.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (active && generation == restoreGeneration && decorReference.get() === decor &&
+                    decor.isAttachedToWindow) {
+                    applyTo(decor)
+                    // Display rotation and the published viewport can arrive in different
+                    // frames. Bound the wait so an unavailable viewport never stalls HOME.
+                    if (appliedTransform == null && SystemClock.uptimeMillis() < deadline) {
+                        decor.postInvalidateOnAnimation()
+                        return false
+                    }
+                }
+                if (observer.isAlive) observer.removeOnPreDrawListener(this)
+                return true
+            }
+        })
     }
 
     fun attachExistingAssistantWindows(context: android.content.Context) {
@@ -154,6 +190,7 @@ object LauncherTransformController {
         active = requestedActive
         if (active && changed) entryAnimationUntil = SystemClock.uptimeMillis() + WorkspaceTransitionSpec.DURATION_MS
         if (!active) {
+            LauncherReturnWallpaper.clear()
             LauncherShortcutMenuController.dismissMenus()
             SystemDialogLayoutController.setGeometry(null)
         }
@@ -173,8 +210,17 @@ object LauncherTransformController {
 
     fun isActive(): Boolean = active
 
+    internal fun homeDecor(): View? = decorReference.get()
+
     internal fun currentAnimationTransform(): TouchCoordinateMapper.Transform? =
         if (canUseWorkspaceAnimations()) appliedTransform else null
+
+    internal fun portraitHomeReturnGeometry(decor: View): WorkspaceGeometry? {
+        if (!active || decorReference.get() !== decor || !decor.isAttachedToWindow) return null
+        val display = decor.display ?: return null
+        if (!display.isValid || display.displayId != Display.DEFAULT_DISPLAY) return null
+        return LauncherAnimationPolicy.portraitHomeGeometry(homeGeometry, display.rotation, decor.width, decor.height)
+    }
 
     /** Called on ColorOS's animation thread as well as the launcher main thread. */
     fun canUseWorkspaceAnimations(decor: View? = null): Boolean {
@@ -237,26 +283,31 @@ object LauncherTransformController {
         val screenWidth = displayMetrics.widthPixels
         val screenHeight = displayMetrics.heightPixels
         val publishedGeometry = SystemServerWorkspaceBridge.activeGeometry(decor.context)
+        if (!isAssistant && !frameworkLauncher) homeGeometry = publishedGeometry
         if (frameworkLauncher && publishedGeometry == null) {
             releaseViewportTransform(decor)
             return
         }
-        val geometry = publishedGeometry ?: WorkspaceGeometry.forDisplay(
+        val recorded = publishedGeometry ?: WorkspaceGeometry.forDisplay(
             screenWidth,
             screenHeight,
             SystemServerWorkspaceBridge.sidebarSide(decor.context),
             density = displayMetrics.density,
             displayRotation = decor.display?.rotation ?: 0,
         )
-        if (display == null || display.displayId != Display.DEFAULT_DISPLAY ||
-            !LauncherAnimationPolicy.matchesViewport(
-                geometry.displayRotation, display.rotation, geometry.screenWidth, geometry.screenHeight,
-                if (isAssistant) geometry.screenWidth else decor.width,
-                if (isAssistant) geometry.screenHeight else decor.height,
-            )
-        ) {
-            // SystemUI publication, the physical display and HOME's layout update
-            // independently. Leave native coordinates in place until they agree.
+        if (display == null || display.displayId != Display.DEFAULT_DISPLAY) {
+            releaseViewportTransform(decor)
+            entryAnimationUntil = 0L
+            return
+        }
+        if (!isAssistant && !frameworkLauncher) LauncherReturnWallpaper.update(decor, publishedGeometry)
+        val matchesDisplay = LauncherAnimationPolicy.matchesViewport(
+            recorded.displayRotation, display.rotation, recorded.screenWidth, recorded.screenHeight,
+            if (isAssistant) recorded.screenWidth else decor.width,
+            if (isAssistant) recorded.screenHeight else decor.height,
+        )
+        val geometry = if (matchesDisplay) recorded else portraitHomeReturnGeometry(decor)
+        if (geometry == null) {
             releaseViewportTransform(decor)
             entryAnimationUntil = 0L
             return
@@ -267,8 +318,15 @@ object LauncherTransformController {
                 // were released. Future restores must use that updated baseline.
                 original = captureOriginal(decor)
             }
-            SystemDialogLayoutController.setGeometry(geometry)
-            animationViewport = AnimationViewport(display, geometry.displayRotation, WeakReference(decor))
+            // Display-space animation and dialog hooks still need matching axes.
+            if (matchesDisplay) {
+                SystemDialogLayoutController.setGeometry(geometry)
+                animationViewport = AnimationViewport(display, geometry.displayRotation, WeakReference(decor))
+            } else {
+                SystemDialogLayoutController.setGeometry(null)
+                animationViewport = null
+                entryAnimationUntil = 0L
+            }
         }
         val saved = assistantRoots[decor]
         val windowOrigin = if (frameworkLauncher) {
@@ -333,10 +391,10 @@ object LauncherTransformController {
 
         val current = if (isAssistant) assistantTransforms[decor] else appliedTransform
         // Delayed reapplication must not snap or restart an in-flight side switch.
-        if (positionAnimators[decor]?.isRunning == true && positionTargets[decor] == transform) return
+        if (matchesDisplay && positionAnimators[decor]?.isRunning == true && positionTargets[decor] == transform) return
         val savedTransform = if (isAssistant) saved else original
         val entering = current == null && SystemClock.uptimeMillis() <= entryAnimationUntil
-        if ((entering || (current != null && current != transform)) && canAnimate(decor)) {
+        if (matchesDisplay && (entering || (current != null && current != transform)) && canAnimate(decor)) {
             animateTransform(decor, current ?: nativeTransform(savedTransform, isAssistant),
                 transform, isAssistant, sourceBounds)
         } else {
@@ -482,6 +540,7 @@ object LauncherTransformController {
 
     private fun restoreCurrentDecor(animate: Boolean = false) {
         animationViewport = null
+        homeGeometry = null
         val decor = decorReference.get()
         val saved = original
         if (decor != null && saved != null &&

@@ -3,6 +3,7 @@ package io.github.lujinxin.nextep.systemserver
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.Region
+import android.os.Build
 import android.util.Size
 import android.view.SurfaceControl
 import io.github.lujinxin.nextep.logging.NeXtepLog
@@ -28,9 +29,9 @@ internal object ControlAreaVideoInputHook {
         val inputApplicationHandle: Field,
         val displayId: Field,
         val scalarFields: List<Field>,
-        val frame: Field,
+        val frame: Field?,
         val transform: Field,
-        val contentSize: Field,
+        val contentSize: Field?,
         val touchableRegionSurfaceControl: Field,
         val wrapperHandle: Field,
         val inputConfig: Field,
@@ -86,6 +87,27 @@ internal object ControlAreaVideoInputHook {
             val occlusionClass = loader.loadClass("android.gui.TouchOcclusionMode")
             val transactionClass = SurfaceControl.Transaction::class.java
             val surfaceClass = SurfaceControl::class.java
+            val olderPlatform = Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA
+            val frame = if (olderPlatform) findField(handleClass, "frame")
+                else requireField(handleClass, "frame")
+            val scalarFields = listOf("token", "windowToken", "name", "layoutParamsFlags",
+                "layoutParamsType", "dispatchingTimeoutMillis", "surfaceInset", "scaleFactor",
+                "inputConfig", "touchOcclusionMode", "ownerPid", "ownerUid", "packageName",
+                "displayId", "replaceTouchableRegionWithCrop", "focusTransferTarget")
+                .map { requireField(handleClass, it) }.toMutableList()
+            // Android 14 copies four frame coordinates and an IWindow reference.
+            // The newer framework copies a Rect and also carries content size and alpha metadata.
+            if (olderPlatform) {
+                if (frame == null) {
+                    scalarFields += listOf("frameLeft", "frameTop", "frameRight", "frameBottom")
+                        .map { requireField(handleClass, it) }
+                }
+                scalarFields += listOf("window", "alpha", "canOccludePresentation")
+                    .mapNotNull { findField(handleClass, it) }
+            } else {
+                scalarFields += listOf("alpha", "canOccludePresentation")
+                    .map { requireField(handleClass, it) }
+            }
             val resolved = InputAccess(
                 newHandle = handleClass.getDeclaredConstructor(applicationHandleClass,
                     Int::class.javaPrimitiveType!!).apply { isAccessible = true },
@@ -93,16 +115,13 @@ internal object ControlAreaVideoInputHook {
                     .apply { isAccessible = true },
                 inputApplicationHandle = requireField(handleClass, "inputApplicationHandle"),
                 displayId = requireField(handleClass, "displayId"),
-                // Match every scalar/reference copied by AOSP Android 16's copy constructor.
+                // Match the scalar/reference fields copied by the framework on this platform.
                 // Binder tokens and Strings intentionally retain their identity; ptr never does.
-                scalarFields = listOf("token", "windowToken", "name", "layoutParamsFlags",
-                    "layoutParamsType", "dispatchingTimeoutMillis", "surfaceInset", "scaleFactor",
-                    "inputConfig", "touchOcclusionMode", "ownerPid", "ownerUid", "packageName",
-                    "displayId", "replaceTouchableRegionWithCrop", "focusTransferTarget", "alpha",
-                    "canOccludePresentation").map { requireField(handleClass, it) },
-                frame = requireField(handleClass, "frame"),
+                scalarFields = scalarFields,
+                frame = frame,
                 transform = requireField(handleClass, "transform"),
-                contentSize = requireField(handleClass, "contentSize"),
+                contentSize = if (olderPlatform) findField(handleClass, "contentSize")
+                    else requireField(handleClass, "contentSize"),
                 touchableRegionSurfaceControl = requireField(handleClass, "touchableRegionSurfaceControl"),
                 wrapperHandle = requireField(wrapperClass, "mHandle"),
                 inputConfig = requireField(handleClass, "inputConfig"),
@@ -477,13 +496,17 @@ internal object ControlAreaVideoInputHook {
             application?.let { currentAccess.copyApplicationHandle.newInstance(it) })
         for (field in currentAccess.scalarFields) field.set(copy, field.get(original))
         // Keep the constructor-created final Rect/Region objects; never alias WM's mutable data.
-        (currentAccess.frame.get(copy) as Rect).set(currentAccess.frame.get(original) as Rect)
+        currentAccess.frame?.let { frame ->
+            (frame.get(copy) as Rect).set(frame.get(original) as Rect)
+        }
         (currentAccess.touchableRegion.get(copy) as Region)
             .set(currentAccess.touchableRegion.get(original) as Region)
         currentAccess.transform.set(copy,
             (currentAccess.transform.get(original) as? Matrix)?.let(::Matrix))
-        val contentSize = currentAccess.contentSize.get(original) as Size
-        currentAccess.contentSize.set(copy, Size(contentSize.width, contentSize.height))
+        currentAccess.contentSize?.let { field ->
+            val size = field.get(original) as Size
+            field.set(copy, Size(size.width, size.height))
+        }
         val crop = currentAccess.touchableRegionSurfaceControl.get(original) as? WeakReference<*>
         currentAccess.touchableRegionSurfaceControl.set(copy, WeakReference(crop?.get()))
         return copy

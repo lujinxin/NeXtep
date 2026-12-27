@@ -6,7 +6,7 @@ import io.github.lujinxin.nextep.logging.NeXtepLog
 object VirtualDisplayFlagsCompat {
     data class Resolved(val value: Int, val names: List<String>)
 
-    fun resolveCandidates(): List<Resolved> {
+    fun resolveCandidates(supportsTouch: Boolean = false): List<Resolved> {
         val fallbackValue = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
         var value = fallbackValue
@@ -38,7 +38,12 @@ object VirtualDisplayFlagsCompat {
             fallbackValue,
             listOf("OWN_CONTENT_ONLY", "PRESENTATION"),
         )
-        return listOf(preferred, ownFocus, fallback).distinctBy { it.value }.also { candidates ->
+        val baseCandidates = listOf(preferred, ownFocus, fallback)
+        val touchFlag = if (supportsTouch) readFlag("VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH") else null
+        val touchCandidates = touchFlag?.let { flag ->
+            baseCandidates.map { Resolved(it.value or flag, it.names + "SUPPORTS_TOUCH") }
+        }.orEmpty()
+        return (touchCandidates + baseCandidates).distinctBy { it.value }.also { candidates ->
             NeXtepLog.info(
                 "virtual_display_flags",
                 "Resolved candidates=${candidates.joinToString { "${it.value}:${it.names}" }}",

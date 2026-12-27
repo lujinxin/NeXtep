@@ -1,11 +1,8 @@
 package io.github.lujinxin.nextep.systemui
 
-import android.app.GameManager
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
@@ -21,16 +18,14 @@ internal class FourFingerGestureController(
     private val context: Context,
     private val isWorkspaceActive: () -> Boolean,
     private val visibleSlotTaskIds: () -> Set<Int>,
+    private val visibleControlAreaAppTaskId: () -> Int?,
     private val canChangeWorkspace: () -> Boolean,
     private val requestWorkspace: (Boolean) -> Unit,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val taskRepository = TaskRepository(context)
     private var config = WorkspaceTopConfig(fourFingerGestureEnabled = false)
-    private val gameManager by lazy { runCatching { context.getSystemService(GameManager::class.java) }.getOrNull() }
-    private val gameModeMethod by lazy {
-        runCatching { gameManager?.javaClass?.getMethod("getGameMode", String::class.java) }.getOrNull()
-    }
+    private val gameClassifier = WorkspaceGameClassifier(context)
 
     fun updateConfig(value: WorkspaceTopConfig) {
         config = value
@@ -55,25 +50,13 @@ internal class FourFingerGestureController(
         val tasks = taskRepository.runningTasks()
         val foreground = tasks.firstOrNull { it.displayId == Display.DEFAULT_DISPLAY } ?: return false
         val slots = if (isWorkspaceActive()) visibleSlotTaskIds() else emptySet()
-        val visible = (listOf(foreground) + tasks.filter { it.taskId in slots }).distinctBy { it.taskId }
+        val controlAreaApp = visibleControlAreaAppTaskId()
+        val visible = (listOf(foreground) + tasks.filter { it.taskId in slots || it.taskId == controlAreaApp })
+            .distinctBy { it.taskId }
         return visible.none { task ->
             task.component.packageName in config.fourFingerGestureBlacklist ||
-                (config.fourFingerGestureBlockGames && isGame(task.component.packageName))
+                (config.fourFingerGestureBlockGames && gameClassifier.isGame(task.component.packageName))
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun isGame(packageName: String): Boolean {
-        val application = runCatching {
-            context.packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
-        }.getOrNull()
-        if (application?.category == ApplicationInfo.CATEGORY_GAME ||
-            (application != null && application.flags and ApplicationInfo.FLAG_IS_GAME != 0)
-        ) return true
-        // A system-selected game mode also covers games whose manifest has no game category.
-        // This package-scoped overload is a system API; never query SystemUI's own game mode.
-        val mode = runCatching { gameModeMethod?.invoke(gameManager, packageName) as? Int }.getOrNull()
-        return mode != null && mode != GameManager.GAME_MODE_UNSUPPORTED
     }
 
     private fun screenReady(): Boolean = runCatching {

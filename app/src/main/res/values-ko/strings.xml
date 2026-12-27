@@ -92,6 +92,11 @@
     <string name="about_compatibility">LSPosed를 통해 시스템 UI에 통합되며 휴대전화의 기존 런처를 유지합니다. 시스템 업데이트 후 일부 기능은 조정이 필요할 수 있습니다.</string>
     <string name="about_credits">라이선스 · Apache License 2.0\n개발자 · lujinxin (Jensen Lu)</string>
     <string name="acknowledgements_title">감사의 말</string>
+    <string name="open_source_title">오픈 소스 프로젝트에 대한 감사</string>
+    <string name="open_source_qyin">버튼이나 스위치를 누르거나 전환할 때 리퀴드 글라스 애니메이션을 적용하는 도구</string>
+    <string name="open_source_miuix">Compose Multiplatform용 UI 컴포넌트 라이브러리</string>
+    <string name="open_source_lunar">양력과 음력 간 변환, 절기 계산, 공휴일 조회를 지원하는 Java 달력 라이브러리</string>
+    <string name="open_source_libxposed">Xposed 모듈 개발을 위한 타입 안전성을 갖춘 최신 API</string>
     <string name="acknowledgements_summary">NeXtep에 의견을 보내고 테스트를 도와주신 모든 분께 감사드립니다.</string>
     <string name="update_current_version">현재 버전 %1$s (%2$d)\n업데이트 확인을 눌러 최신 버전을 확인하세요.</string>
     <string name="update_title">앱 업데이트</string>
@@ -119,6 +124,8 @@
     <string name="media_play">재생</string>
     <string name="media_pause">일시 정지</string>
     <string name="window_layout_pending">작은 창 배치가 아직 복원되지 않았습니다. 나중에 다시 시도하세요.</string>
+    <string name="window_add_to_slot">작은 창에 앱 추가</string>
+    <string name="window_add_to_slot_hint">메인 창에서 앱을 열거나 시스템 최근 앱 화면에서 앱 카드를 중앙으로 이동하세요.</string>
     <string name="recent_add_failed">이 최근 작업을 작은 창에 추가할 수 없습니다. 다시 선택하고 시도하세요.</string>
     <string name="window_backgrounded">백그라운드로 이동했습니다</string>
     <string name="window_swap_incomplete">창 전환을 완료하지 못했습니다. 원래 창으로 복원을 시도했습니다.</string>
@@ -173,4 +180,15 @@
     <string name="top_apps_search_empty">일치하는 앱이 없습니다</string>
     <string name="top_apps_search_setting_title">앱 검색</string>
     <string name="top_apps_search_setting_summary">앱 표시줄 맨 앞에 검색 버튼을 표시합니다.</string>
+    <string name="control_page_app">앱</string>
+    <string name="control_app_capture">여기에 앱 표시</string>
+    <string name="control_app_return">기본 창으로 돌아가기</string>
+    <string name="control_app_background">백그라운드로 이동</string>
+    <string name="control_app_menu">앱 조작</string>
+    <string name="control_app_waiting">먼저 기본 창에서 앱을 실행하세요.</string>
+    <string name="control_app_current">현재 앱: %1$s</string>
+    <string name="control_app_open_failed">앱을 상단 제어 영역으로 옮기지 못했습니다.</string>
+    <string name="control_app_return_failed">앱을 기본 창으로 되돌리지 못했습니다.</string>
+    <string name="control_app_background_failed">앱을 백그라운드로 이동하지 못했습니다.</string>
+    <string name="control_app_input_unavailable">앱 터치 입력을 사용할 수 없습니다.</string>
 </resources>

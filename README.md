@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Android-16%2B-3DDC84?style=flat&logo=android&logoColor=white" alt="Android 16+">
+  <img src="https://img.shields.io/badge/Android-14%2B-3DDC84?style=flat&logo=android&logoColor=white" alt="Android 14+ (14/15 experimental)">
   <img src="https://img.shields.io/github/v/release/lujinxin/NeXtep?display_name=tag&sort=semver" alt="Latest release">
   <img src="https://img.shields.io/badge/status-beta-F59E0B?style=flat" alt="Status: beta">
   <img src="https://img.shields.io/badge/Root-Required-C62828?style=flat" alt="Root required">
@@ -28,35 +28,38 @@
 
 # NeXtep
 
-**NeXtep** is an **LSPosed module** that adds a **native side workspace** to ColorOS 16 / 17 while keeping the **stock launcher**. It provides **one main window and three live task slots**, with task switching, drag-and-drop, workspace monitoring, and customizable app shortcuts integrated into SystemUI.
+**NeXtep** is an **LSPosed module** that adds a **native side workspace** to ColorOS 16 / 17 while keeping the **stock launcher**. Move apps between **one main window and three live slots**, or move an app or landscape game into the upper control area and interact with it there.
 
 The project primarily targets **OnePlus PLK110**, previously verified on **Android 16 / ColorOS 16**. Recent feature and compatibility testing is based on **Android 17 / ColorOS 17**. It relies on private Android and ColorOS behavior, so **other devices, ROM versions, and vendor launchers require adaptation**.
 
-**Stable channel: 2.3.1.** Development builds are maintained on [beta](https://github.com/lujinxin/NeXtep/tree/beta). Published APKs are available from GitHub Releases.
+**Beta channel: 2.3.2 beta1.** The stable branch is [main](https://github.com/lujinxin/NeXtep/tree/main). Published APKs are available from GitHub Releases.
 
 [Download and release notes](https://github.com/lujinxin/NeXtep/releases) · [Demo video on Bilibili](https://www.bilibili.com/video/BV1iKHj6fEtL)
 
-[Features](#features) · [Energy monitoring](#energy-monitoring-and-resource-use) · [Requirements](#requirements) · [Installation](#installation) · [Workspace controls](#open-and-close-the-workspace) · [External commands](#external-commands) · [Behavior switches](#behavior-switches)
+[Features](#features) · [Apps in the control area](#apps-in-the-upper-control-area) · [Notification banners](#repair-notification-banners) · [Energy monitoring](#energy-monitoring-and-resource-use) · [Requirements](#requirements) · [Installation](#installation) · [Workspace controls](#open-and-close-the-workspace) · [External commands](#external-commands) · [Behavior switches](#behavior-switches)
 
 ## Features
 
 ### Workspace and layout
 
 - **Stock launcher:** keeps the ColorOS launcher without registering a replacement HOME app, with adaptations for launcher shortcut menus, desktop search, and the assistant panel.
-- **Experimental launcher support:** includes Xiaomi HyperOS (China and global launchers) and Honor MagicOS; compatibility may vary by device and system version.
-- **One main window and three live slots:** keep several app tasks visible together and move whole tasks between the main window and slots.
-- **Left and right layouts** — Tap either half of the translucent switch to move the sidebar. The slider shows the selected side, and the exit arrow follows it. Both layout buttons, Settings and Exit respond to a press with a slight change in size.
+- **Experimental launcher support** — Xiaomi HyperOS (China and global launchers) and Honor MagicOS. Adaptations for some Honor devices help apps fit their slots and regain their original size when returning to the main window. Compatibility varies by device and system version.
+- **One main window and three live slots** — Move whole tasks between windows. The preview scales with the window during the transition. When leaving a landscape game, the app icon and wallpaper follow the portrait home screen layout as it comes back into view.
+- **Left and right layouts** — Tap either side of the layout switch or drag the slider and release to move the sidebar. The slider follows your finger and the exit arrow turns with the layout.
+- **Liquid glass** — Workspace buttons, the app search field, media and video controls, volume sliders, and the **+** buttons in empty slots share a liquid-glass appearance.
 - **Portrait and both landscape orientations:** keep the control area and three slots in their layout relative to the phone while the main app follows system rotation. The embedded video can follow the screen direction independently, without moving the control area or rebuilding the slot layout.
 - **Navigation-button adaptation:** optionally fit the main window and slots around the system navigation bar. Enable it for three-button navigation and disable it for gesture navigation; after changing the system navigation mode, toggle the option again.
 - **Task retention:** restore eligible slot tasks that remain in the system when closing and reopening the workspace. Locking pauses slot output; unlocking restores the workspace with its tasks.
 - **System integration:** coexists with native floating windows above the workspace panels, and includes adaptations for keyboard focus, notification shade and Control Center interaction, brightness controls, and video-window sizing.
+
+From left to right, the five control-area pages are **Tasks**, **Controls**, **Video**, **App**, and **App volume**. From **Controls**, swipe right for recent tasks or swipe left to explore the other three pages.
 
 ### Task management
 
 | Action | How to use it |
 |--------|---------------|
 | Put the main app in a slot | With a regular app in the main window, tap the **+** in an empty slot. |
-| Add from Recents | Center the desired task card in system Recents, then tap an empty slot's **+**. Recents stays open so you can add more apps. Exit split screen before adding a grouped split-screen card. |
+| Add from Recents | Center the desired task card in system Recents, then tap an empty slot's **+**. Recents stays open so you can add more apps. Centered card detection supports ColorOS Launcher 17.6.3. Exit split screen before adding a grouped split-screen card. |
 | Exchange a slot with the main window | Tap an occupied slot, or long-press it and drag it onto the main window. |
 | Move or exchange slots | Long-press an occupied slot and drag it onto an empty slot to move, or another occupied slot to exchange. Drop targets are highlighted during dragging. |
 | Open an app in the main window | Tap its icon in the app strip. |
@@ -89,8 +92,8 @@ Drag text, images, or files from the main app onto an occupied slot to open the 
 ### Gestures and app exclusions
 
 - **Four-finger gesture:** pinch four fingers together to enter the workspace and spread them apart to exit. It is enabled by default and can be switched independently of the status-bar gesture.
-- **Game exclusion:** enabled by default. Four-finger gestures are suspended when a system-recognized game is in the foreground or any workspace slot.
-- **App blacklist:** select apps by icon and name, with a checkbox on the right. Four-finger gestures are suspended while a selected app or its system clone is in the foreground or a slot. The list is empty by default.
+- **Game exclusion** — Enabled by default. Four-finger gestures pause when a game recognized by the system is visible in the main window, any slot, or the upper **App** page.
+- **App blacklist** — Select apps to pause four-finger gestures whenever the app or its system clone is visible in the main window, any slot, or the upper **App** page. The list is empty by default.
 
 These exclusions apply to the four-finger gesture. Other workspace entry points remain available.
 
@@ -104,13 +107,13 @@ The panel retains readings across screen lock and refreshes transfer rates short
 
 ### Control-area video
 
-The control area has four pages: **Tasks**, **Controls**, **Video**, and **App volume**. Supported floating video windows are detected and displayed automatically, with playback remaining in the source app. The supported sources are system picture-in-picture (PiP) and eligible app-provided floating video windows; OEM freeform windows and secure/protected video are not generally supported.
+The **Video** page can automatically display system picture-in-picture (PiP) and eligible floating video windows provided by apps. The source app handles playback. OEM freeform windows and secure or protected video are generally unsupported.
 
 1. Start playback in the source app and enable system PiP or the app's own floating video window.
 2. Open the workspace. With **Automatically capture floating video** enabled, a supported floating window moves into the **Video** page.
 3. Swipe left or right across the control area to switch between **Controls** and **Video**. If the window remains outside, use the video shortcut on **Controls** or tap **Show video here** on **Video**.
 
-Tap the embedded video to show compact glass controls. They hide automatically after a short delay.
+Tap the video to show or hide playback buttons and the progress bar. The controls fade out after a short delay. Tap during the fade to bring them back immediately.
 
 | Control | Behavior |
 |---------|----------|
@@ -132,17 +135,37 @@ Locking the device or closing the workspace restores the native window. A manual
 
 Select Bilibili (`tv.danmaku.bili`) in NeXtep's LSPosed scope and restart Bilibili. When its own mini-player is docked, NeXtep requests a larger rendering size to match the video panel. Releasing the window restores its original size. If the scope is off or the player cannot resize its video, NeXtep scales the original window as before. Your stream quality setting, system PiP and other apps are unaffected.
 
+### Apps in the upper control area
+
+1. Open an app or landscape game in the main window. Swipe left from **Video** to open the **App** page.
+2. Check the app name and tap **Show app here**. Once the app moves into the upper area, you can tap, swipe, or use multi-touch gestures directly in the app.
+3. To switch pages, swipe horizontally on the short bar at the bottom of the picture or in the space around it. Return to **App** to continue.
+4. Tap **…** in the upper-right corner and choose **Return to main window** or **Send to background**.
+
+All three sidebar slots remain available. Locking the device pauses the picture until you unlock it. Closing the workspace sends the upper app to the background. Some apps and games may reload when moving between displays.
+
 ### App volume
 
-Swipe left from **Video** to open **App volume**. The page displays apps that are playing audio or video, with a vertical liquid-glass volume slider above each app icon.
+Swipe left from **App** to open **App volume**. The system media volume slider stays to the left of the app sliders and remains available even when no app is playing media. Scroll horizontally through the app sliders if they do not all fit.
 
 | Control | Behavior |
 |---------|----------|
+| System volume | Drag the slider to adjust media volume. Tap the icon below to mute or restore it. The slider follows media volume changes made with the phone's volume keys. |
 | Adjust app volume | Drag the slider up or down to set the app's volume from 0% to 100%. |
 | Mute / restore | Tap an app icon to mute it or restore its last nonzero volume. |
 | Cloned apps | The original app and its system clones have separate volume controls. |
 
-Availability depends on the player's compatibility with Android's per-player volume control. The system media volume still applies.
+Individual adjustment requires a compatible player. The system media volume limits the output of every app.
+
+### Repair notification banners
+
+If a notification makes a sound and appears in the notification shade but no banner appears at the top of the screen, open **Advanced → Runtime and diagnostics → Notification banners** to check the system setting.
+
+- **Off** — Tap **Repair**, then **Turn on**. Once you confirm, NeXtep enables the system banner setting for all apps and checks that the change took effect.
+- **On** — Tap **Check** to refresh the status. If banners are missing for one app, check its notification permissions, notification categories, and Do Not Disturb.
+- **SystemUI unavailable** — Select SystemUI in NeXtep’s LSPosed scope and restart the device.
+
+The repair only changes how notifications appear. It leaves notification delivery, app permissions, notification categories, and Do Not Disturb settings unchanged.
 
 ### Energy monitoring and resource use
 
@@ -177,16 +200,17 @@ The control area and slot backgrounds use the wallpaper, including adaptations f
 ### Settings, languages, and updates
 
 - **Settings / Advanced / About:** use bottom navigation to switch between workspace settings, runtime diagnostics and external-control commands, and project information. The settings interface follows the system's light or dark theme and uses a liquid-glass bottom navigation bar.
-- **Advanced page groups:** separate **Runtime and diagnostics** from **Shell commands**, with energy monitoring, command prerequisites, copy buttons, and setup instructions in their respective sections.
+- **Advanced** — **Runtime and diagnostics** includes the energy monitor and notification banner repair. **Shell commands** lists prerequisites, copy buttons, and setup instructions.
 - **Languages:** follow the system or select **Simplified Chinese, Traditional Chinese, English, Japanese, or Korean** for the app and workspace.
 - **Settings shortcut:** tap the control area's gear button to open NeXtep settings while keeping workspace mode active.
-- **About** — Check the installed version, look for updates, and view licenses and credits. Download, release and source links open in the default browser when available. Otherwise, Android chooses a compatible app.
+- **About** — Check the installed version, look for updates, and view licenses and credits. **Open-source acknowledgements** lists each project's purpose and license. Tap an entry to open its GitHub repository. External links open in the default browser when available.
 - **Update download:** view available release notes and open the APK download in a browser. Downloaded updates are installed manually.
 
 ## Requirements
 
-- **OnePlus PLK110**: previously verified on **Android 16 / API 36, ColorOS 16**; recent partial device testing uses **Android 17 / API 37, ColorOS 17**. The APK minimum is API 35, which does not imply compatibility with every device on that API level.
-- A matching **ColorOS 16 / 17** build on an adapted device.
+- **OnePlus PLK110**: previously verified on **Android 16 / API 36, ColorOS 16**; recent partial device testing uses **Android 17 / API 37, ColorOS 17**.
+- The minimum installation version is **Android 14 / API 34**. Support for Android 14 and Android 15 is experimental. GPU power readings require Android 15 or later and device support.
+- Use a system build and launcher adapted for the device. ColorOS 16 / 17 is the primary target; Xiaomi HyperOS and Honor MagicOS launcher support is experimental.
 - **KernelSU** or another compatible root solution.
 - **Zygisk and LSPosed** with modern libxposed API support.
 - Enable the module for the applicable system components in the bundled [scope list](app/src/main/resources/META-INF/xposed/scope.list), including SystemUI, system framework, launcher, app-clone service, and assistant panel.
@@ -245,7 +269,7 @@ These switches are on the **Settings** page; appearance and app ordering are des
 |---------|---------|----------|
 | Status-bar gesture | On | Enable or disable the top-right horizontal gesture. The Control Center tile remains available. |
 | Four-finger gesture | On | Pinch four fingers together to enter and spread them apart to exit. |
-| Block gestures in games | On | Suspend four-finger gestures when a recognized game is in the foreground or a slot. App blacklist exclusions can be configured separately. |
+| Block gestures in games | On | Pause four-finger gestures when a recognized game is visible in the main window, any slot, or the upper App page. App blacklist exclusions can be configured separately. |
 | Swipe slot apps to the background | On | Enable or disable outward swipe dismissal. Dragging a slot to the control area remains available. |
 | Minimize the main-window app when switching from the top bar | Off | Move the previous app into an empty slot, or send it to the background if all slots are occupied. |
 | Automatically capture floating video | On | Show supported floating video windows on the Video page. Turn this off to capture manually. |
@@ -255,7 +279,7 @@ These switches are on the **Settings** page; appearance and app ordering are des
 
 ## Architecture
 
-The diagram shows how the regular APK coordinates with the LSPosed-injected SystemUI, stock launcher, assistant panel, app-clone service, and system_server. It separates main-window presentation from the three live slots and shows configuration reads, change notifications, and shared runtime state. Compatibility hooks are guarded individually and skip unavailable targets.
+The diagram shows how the NeXtep app works with LSPosed hooks in SystemUI, the stock launcher, the assistant panel, the app-clone service, and system_server. SystemUI manages the main window, three live slots, and the five control-area pages. The **App** page runs an app task on a separate virtual display. The **Video** page embeds a floating window from the source player. A signature permission protects requests to SystemUI to check or manually restore notification banners.
 
 [Architecture details](docs/ARCHITECTURE.md) · [Interactive diagram (download HTML to view)](docs/architecture/nextep-architecture.html) · [Diagram source](docs/architecture/nextep-architecture.json)
 

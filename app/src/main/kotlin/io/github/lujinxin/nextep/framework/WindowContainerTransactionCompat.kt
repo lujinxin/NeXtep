@@ -29,14 +29,26 @@ object WindowContainerTransactionCompat {
     }
 
     /** Reparent below existing default-display tasks, without briefly foregrounding each app. */
-    fun parkInDefaultDisplay(token: Any, bounds: Rect, densityDpi: Int, mode: Int): Result<Unit> = runCatching {
+    fun parkInDefaultDisplay(token: Any, bounds: Rect, densityDpi: Int, mode: Int): Result<Unit> =
+        reparentToDefaultDisplay(token, bounds, densityDpi, mode, toTop = false)
+
+    internal fun promoteToDefaultDisplay(token: Any, densityDpi: Int, mode: Int): Result<Unit> =
+        reparentToDefaultDisplay(token, Rect(), densityDpi, mode, toTop = true)
+
+    private fun reparentToDefaultDisplay(
+        token: Any,
+        bounds: Rect,
+        densityDpi: Int,
+        mode: Int,
+        toTop: Boolean,
+    ): Result<Unit> = runCatching {
         val parent = checkNotNull(defaultTaskDisplayArea) { "Default task display area unavailable" }
         val transaction = Class.forName("android.window.WindowContainerTransaction")
             .getDeclaredConstructor().newInstance()
         invoke(transaction, "setWindowingMode", token, mode)
         invoke(transaction, "setBounds", token, Rect(bounds))
         invoke(transaction, "setDensityDpi", token, densityDpi)
-        invoke(transaction, "reparent", token, parent, false)
+        invoke(transaction, "reparent", token, parent, toTop)
         applyTransaction(transaction)
     }
 

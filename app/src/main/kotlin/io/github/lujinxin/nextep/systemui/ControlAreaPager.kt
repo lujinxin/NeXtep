@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Region
-import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
@@ -17,6 +16,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.config.AppLanguage
+import io.github.lujinxin.nextep.display.SlotTaskCoordinator
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.workspace.ControlAreaVideoState
 import io.github.lujinxin.nextep.workspace.SelectedRecentTask
@@ -24,7 +24,7 @@ import io.github.lujinxin.nextep.workspace.WorkspaceControlMetrics
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Retained task, function, video and volume pages, measured and dragged in panel-local axes. */
+/** Retained control-area pages, measured and dragged in panel-local axes. */
 internal class ControlAreaPager(
     context: Context,
     private val functions: TopAppStripView,
@@ -32,11 +32,13 @@ internal class ControlAreaPager(
     onTaskDragStarting: (View, SelectedRecentTask) -> Boolean,
     onTaskDragTouch: (View, MotionEvent) -> Boolean,
     excludedTaskIds: () -> Set<Int>,
+    appCoordinator: () -> SlotTaskCoordinator?,
+    appTransition: (ControlAreaAppTransition.Request) -> ControlAreaAppTransition?,
     private val onFloatingPipBoundsChanged: (Rect?) -> Unit,
 ) : FrameLayout(context), WorkspacePanelRotationContent {
     private val tasks = RecentTasksView(context, onTaskClicked, onTaskDragStarting,
         onTaskDragTouch, excludedTaskIds)
-    private val volumes = AppVolumeView(context, this)
+    private val volumes = AppVolumeView(context)
     private val video = ControlAreaVideoView(
         context,
         ::onVideoStateChanged,
@@ -46,11 +48,13 @@ internal class ControlAreaPager(
                 settleAnimator?.isRunning != true
         },
     )
+    private val apps = ControlAreaAppView(context, appCoordinator, appTransition,
+        onInputRegionChanged = { requestLayout() })
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minimumVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity * 2
     private val maximumVelocity = ViewConfiguration.get(context).scaledMaximumFlingVelocity
     private val tabLabels = listOf(R.string.control_page_tasks, R.string.control_page_functions,
-        R.string.control_page_video, R.string.control_page_volume)
+        R.string.control_page_video, R.string.control_page_app, R.string.control_page_volume)
     private val boundaryDivider = View(context).apply {
         setBackgroundColor(Color.argb(90, 255, 255, 255))
         isClickable = false
@@ -83,7 +87,7 @@ internal class ControlAreaPager(
             if (embedded) {
                 video.releaseVideo()
             } else {
-                showPage(1)
+                showPage(VIDEO_PAGE)
                 if (video.canCaptureVideo()) video.captureVideo()
             }
         }
@@ -93,6 +97,7 @@ internal class ControlAreaPager(
         // Keep ordinary controls after the SurfaceView hole during transparent-region gathering.
         addView(functions, pageParams())
         addView(tasks, pageParams())
+        addView(apps, pageParams())
         addView(volumes, pageParams())
         // Keep the workspace boundary fixed as the pages slide.
         addView(boundaryDivider, LayoutParams(LayoutParams.MATCH_PARENT, dp(1f).toInt().coerceAtLeast(1), Gravity.BOTTOM))
@@ -109,6 +114,7 @@ internal class ControlAreaPager(
 
     override fun onPanelRotationChanged(rotationDegrees: Float) {
         video.setPanelRotation(rotationDegrees)
+        apps.setPanelRotation(rotationDegrees)
     }
 
     fun setWorkspaceState(visible: Boolean, locked: Boolean) {
@@ -119,17 +125,29 @@ internal class ControlAreaPager(
             showPage(0, animate = false)
         }
         video.setWorkspaceState(visible, locked)
+        apps.setWorkspaceState(visible, locked)
     }
 
     fun refreshHost() = video.refreshHost()
 
-    fun onWallpaperBackdropChanged(light: Boolean, wallpaper: Drawable?) = volumes.onBackdropChanged(light, wallpaper)
+    fun setWallpaperBackdropLight(light: Boolean) = volumes.setBackdropLight(light)
 
     fun setAutomaticVideoCaptureEnabled(enabled: Boolean) = video.setAutomaticCaptureEnabled(enabled)
 
     fun openDockedPip(taskId: Int) = video.openDockedPip(taskId)
 
-    fun onTasksChanged() = tasks.onTasksChanged()
+    fun onTasksChanged() {
+        tasks.onTasksChanged()
+        apps.onTasksChanged()
+    }
+
+    fun appTaskId(): Int? = apps.taskId()
+
+    fun isAppTransitionRunning(): Boolean = apps.isTransitionRunning()
+
+    fun onTaskEnteredSlot(taskId: Int) = apps.onTaskEnteredSlot(taskId)
+
+    fun visibleAppTaskId(): Int? = if (apps.isAppVisible()) apps.taskId() else null
 
     fun finishInternalTaskDrag() = tasks.finishInternalDrag()
 
@@ -341,9 +359,9 @@ internal class ControlAreaPager(
         val wasEmbedded = embedded
         embedded = state.embedded
         functions.setVideoActionState(canCapture = video.canCaptureVideo(), embedded = state.embedded)
-        if (embedded && !wasEmbedded && selectedPage != 1 && selectedPage != VOLUME_PAGE) {
-            showPage(1)
-        } else if (!embedded && wasEmbedded && selectedPage == 1) {
+        if (embedded && !wasEmbedded && selectedPage < VIDEO_PAGE) {
+            showPage(VIDEO_PAGE)
+        } else if (!embedded && wasEmbedded && selectedPage == VIDEO_PAGE) {
             cancelGesture()
             showPage(0)
         }
@@ -372,28 +390,33 @@ internal class ControlAreaPager(
     }
 
     private fun updatePagePositions() {
+        val pageMoved = functions.translationX != -pageOffset
         functions.translationX = -pageOffset
         tasks.translationX = -width - pageOffset
         // Never use GONE/INVISIBLE here: SurfaceView must retain the remote source.
-        video.translationX = width - pageOffset
-        val volumeTranslation = VOLUME_PAGE * width - pageOffset
-        if (volumes.translationX != volumeTranslation) {
-            volumes.translationX = volumeTranslation
-            if (abs(volumeTranslation) < width) volumes.invalidateBackdrop()
-        }
+        video.translationX = VIDEO_PAGE * width - pageOffset
+        val appTranslation = APP_PAGE * width - pageOffset
+        apps.translationX = appTranslation
+        volumes.translationX = VOLUME_PAGE * width - pageOffset
         // The capsule floats over the picture, so the video can use the full panel height.
         video.setPageViewport(video.translationX, width, height)
-        val videoSelected = selectedPage == 1
+        val videoSelected = selectedPage == VIDEO_PAGE
+        val appSelected = selectedPage == APP_PAGE
         val tasksSelected = selectedPage == -1
         val volumesSelected = selectedPage == VOLUME_PAGE
         functions.setMonitorControlsSelected(selectedPage == 0)
         tasks.setPageActive(tasksSelected && abs(pageOffset + width.toFloat()) < 1f)
-        video.setPageActive(videoSelected && abs(pageOffset - width.toFloat()) < 1f)
+        video.setPageActive(videoSelected && abs(video.translationX) < 1f)
+        apps.setPageActive(appSelected && abs(appTranslation) < 1f)
         volumes.setPageActive(volumesSelected && abs(pageOffset - VOLUME_PAGE * width) < 1f)
         functions.importantForAccessibility = if (selectedPage == 0) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         tasks.importantForAccessibility = if (tasksSelected) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         video.importantForAccessibility = if (videoSelected) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        apps.importantForAccessibility = if (appSelected) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         volumes.importantForAccessibility = if (volumesSelected) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (pageMoved && pageOffset == selectedPage * width.toFloat()) {
+            (parent as? WorkspacePanelHost)?.invalidateGlassBackdrops()
+        }
         updatePageLabels()
         invalidate()
     }
@@ -414,7 +437,8 @@ internal class ControlAreaPager(
     }
 
     private fun fillTouchRegion(region: Region) {
-        val status = dp(WorkspaceControlMetrics.STATUS_HEIGHT_DP.toFloat()).toInt().coerceIn(0, height)
+        val status = if (apps.isAppVisible()) 0 else
+            dp(WorkspaceControlMetrics.STATUS_HEIGHT_DP.toFloat()).toInt().coerceIn(0, height)
         if (landscape) {
             // Keep the existing physical-top status band mapping after subtree rotation.
             if (controlOnLeft) region.set(status, 0, height, width)
@@ -430,7 +454,9 @@ internal class ControlAreaPager(
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
 
     private companion object {
-        const val VOLUME_PAGE = 2
+        const val VIDEO_PAGE = 1
+        const val APP_PAGE = 2
+        const val VOLUME_PAGE = 3
     }
 
     private data class TaskPageGesture(val first: GestureFinger, val second: GestureFinger) {

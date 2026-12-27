@@ -51,6 +51,20 @@ class SlotVideoFullscreenExitHooker(private val report: (String) -> Unit) : Xpos
                 }
         }.getOrDefault(false)
         val result = chain.proceed()
+        // Portrait live rooms also create an automatic mini-player on losing focus.
+        // This is independent of eligibility for the fullscreen BACK below.
+        if (source != null && destination != null && source !== destination && sourceTask != null) {
+            runCatching {
+                val info = ControlVideoReflect.field(activity, "info") as? ActivityInfo ?: return@runCatching
+                if (info.packageName == NativeVideoWindowControls.BILIBILI_PACKAGE &&
+                    ControlVideoReflect.call(source, "getDisplayId") == 0 && isSlot(destination) &&
+                    ControlVideoReflect.field(activity, "mDisplayContent") === destination
+                ) {
+                    val uid = info.applicationInfo?.uid ?: return@runCatching
+                    ControlAreaVideoController.onBilibiliSlotMove(source, sourceTask, destination, uid)
+                }
+            }.onFailure { NeXtepLog.warn("slot_video_overlay", "Cannot track Bilibili slot move", it) }
+        }
         if (!candidate || destination == null || sourceTask == null) return result
         report("slot video exit scheduled")
         runCatching {

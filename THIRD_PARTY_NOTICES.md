@@ -2,6 +2,14 @@
 
 NeXtep uses the following third-party software and references.
 
+## Qyin Liquid Glass
+
+The workspace includes Java rendering and motion code from [Qyin Liquid Glass](https://github.com/Qyin24/qyin-liquid-glass). The [MIT license and copyright notice](app/src/main/assets/qyin-liquid-glass-license.txt) are packaged with the app.
+
+## Octicons
+
+The About page uses the GitHub mark from [Octicons](https://github.com/primer/octicons). The [MIT license and copyright notice](app/src/main/assets/licenses/octicons.txt) are packaged with the app.
+
 ## libxposed API
 
 The module compiles against `io.github.libxposed:api`. That API is supplied by the runtime and is declared as a compile-only dependency, so it is not packaged into the APK. Its copyright and license remain with its respective contributors.

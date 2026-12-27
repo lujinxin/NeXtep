@@ -2,6 +2,20 @@
 <resources>
     <string name="navigation_advanced">고급</string>
     <string name="advanced_diagnostics_title">실행 상태 및 진단</string>
+    <string name="banner_title">배너 알림</string>
+    <string name="banner_off">시스템 배너가 꺼져 있습니다. 메시지를 받으면 배너 없이 알림음만 울릴 수 있습니다.</string>
+    <string name="banner_on">시스템 배너가 켜져 있습니다. 배너가 보이지 않으면 앱 알림 설정과 방해 금지 모드를 확인하세요.</string>
+    <string name="banner_check">확인</string>
+    <string name="banner_checking">시스템 배너 설정 확인 중…</string>
+    <string name="banner_repair">복구</string>
+    <string name="banner_repairing">시스템 배너 켜는 중…</string>
+    <string name="banner_confirm_title">시스템 배너 알림을 켤까요?</string>
+    <string name="banner_confirm_message">모든 앱에 공통으로 적용되는 배너 알림 설정을 켭니다. 각 앱의 알림 권한과 알림 카테고리, 방해 금지 설정은 그대로 유지됩니다.</string>
+    <string name="banner_confirm_action">켜기</string>
+    <string name="banner_restored">시스템 배너 알림을 켰습니다.</string>
+    <string name="banner_unavailable">시스템 UI에 연결할 수 없습니다. LSPosed에서 NeXtep의 적용 범위에 시스템 UI(SystemUI)를 선택한 후 기기를 다시 시작하세요.</string>
+    <string name="banner_unknown">시스템 배너 상태를 확인할 수 없어 설정을 변경하지 않았습니다.</string>
+    <string name="banner_failed">복구 결과를 확인할 수 없습니다. 시스템 배너 상태를 다시 확인하세요.</string>
     <string name="advanced_intro">Shell 명령으로 작은 창 모드를 제어할 수 있습니다. 명령을 복사하여 제스처, 바로가기, 자동화 또는 터미널에서 사용하세요.</string>
     <string name="advanced_requirements_title">사용하기 전에</string>
     <string name="advanced_requirements">LSPosed에서 NeXtep을 활성화하고 기기를 재시작하여 모듈을 적용하세요. 휴대전화의 잠금을 해제한 상태에서 Root 권한으로 명령을 실행하세요.</string>

@@ -1,7 +1,10 @@
 package io.github.lujinxin.nextep.systemui
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.drawable.Drawable
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -15,6 +18,8 @@ import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.apps.LauncherAppRepository
 import io.github.lujinxin.nextep.config.AppLanguage
 import io.github.lujinxin.nextep.logging.NeXtepLog
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** Uses SystemUI's privileged playback configurations, including the full UID of each player. */
 @SuppressLint("BlockedPrivateApi")
@@ -22,7 +27,15 @@ internal class AppVolumeController private constructor(private val context: Cont
     data class Key(val uid: Int, val packageName: String)
     data class Entry(val key: Key, val label: String, val icon: Drawable, val volume: Int,
         val controllable: Boolean)
-    data class Snapshot(val available: Boolean, val entries: List<Entry>)
+    data class SystemVolume(val min: Int, val max: Int, val index: Int, val adjustable: Boolean) {
+        private val range get() = (max - min).coerceAtLeast(1)
+        val muted: Boolean get() = index <= min
+        val percent: Int get() = ((index - min) * 100f / range).roundToInt().coerceIn(0, 100)
+        val step: Int get() = ceil(100f / range).toInt()
+        fun indexFor(percent: Int): Int = min + (percent.coerceIn(0, 100) * range / 100f).roundToInt()
+    }
+
+    data class Snapshot(val available: Boolean, val entries: List<Entry>, val systemVolume: SystemVolume?)
 
     private data class App(val key: Key, val label: String, val icon: Drawable)
     private data class PlayerKey(val uid: Int, val id: Int)
@@ -39,10 +52,14 @@ internal class AppVolumeController private constructor(private val context: Cont
     private val volumes = mutableMapOf<Key, Int>()
     private val beforeMute = mutableMapOf<Key, Int>()
     private val adjustmentStarts = mutableMapOf<Key, Int>()
+    private var systemAdjustmentStart: Int? = null
+    private var systemBeforeMute: Int? = null
     private val applied = mutableMapOf<PlayerKey, Int>()
     private var startedPlayers = emptySet<PlayerKey>()
     private var groups = emptyMap<Key, Group>()
     private var registered = false
+    private var volumeReceiverRegistered = false
+    private var playbackAvailable = false
     private var readFailureLogged = false
     @Volatile private var publishVersion = 0L
     private val failedPlayers = mutableSetOf<PlayerKey>()
@@ -66,6 +83,11 @@ internal class AppVolumeController private constructor(private val context: Cont
             refresh(configs)
         }
     }
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getIntExtra(VOLUME_STREAM_EXTRA, -1) == AudioManager.STREAM_MUSIC) publish()
+        }
+    }
     private val refreshTimer = object : Runnable {
         override fun run() {
             if (!needsRefreshTimer()) return
@@ -77,6 +99,14 @@ internal class AppVolumeController private constructor(private val context: Cont
     fun observe(listener: (Snapshot) -> Unit) {
         worker.post {
             if (!listeners.add(listener)) return@post
+            if (!volumeReceiverRegistered) {
+                volumeReceiverRegistered = runCatching {
+                    context.registerReceiver(volumeReceiver, IntentFilter(VOLUME_CHANGED_ACTION), null, worker,
+                        Context.RECEIVER_NOT_EXPORTED)
+                    true
+                }.onFailure { NeXtepLog.warn("app_volume", "System volume receiver unavailable", it) }
+                    .getOrDefault(false)
+            }
             if (!registered) {
                 registered = runCatching {
                     checkNotNull(audio).registerAudioPlaybackCallback(playbackCallback, worker)
@@ -95,6 +125,10 @@ internal class AppVolumeController private constructor(private val context: Cont
         worker.post {
             listeners.remove(listener)
             if (listeners.isEmpty()) {
+                if (volumeReceiverRegistered) {
+                    context.unregisterReceiver(volumeReceiver)
+                    volumeReceiverRegistered = false
+                }
                 stopIdleCallback()
                 if (!needsRefreshTimer()) worker.removeCallbacks(refreshTimer)
             }
@@ -107,6 +141,66 @@ internal class AppVolumeController private constructor(private val context: Cont
 
     fun setVolume(key: Key, percent: Int) {
         worker.post { changeVolume(key, percent.coerceIn(0, 100)) }
+    }
+
+    fun beginSystemAdjustment() {
+        worker.post {
+            systemAdjustmentStart = runCatching {
+                audio?.let(::readSystemVolume)?.takeUnless { it.muted }?.index
+            }.getOrNull()
+        }
+    }
+
+    fun endSystemAdjustment() {
+        worker.post {
+            systemAdjustmentStart = null
+            publish()
+        }
+    }
+
+    fun setSystemVolume(percent: Int) = changeSystemVolume { manager, volume ->
+        val index = volume.indexFor(percent)
+        if (index != volume.index) {
+            manager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
+            // A drag to zero should restore the level at touch-down, not the last tick.
+            systemBeforeMute = if (index == volume.min) systemAdjustmentStart ?: volume.index else null
+        }
+    }
+
+    fun toggleSystemMute() = changeSystemVolume { manager, volume ->
+        val stream = AudioManager.STREAM_MUSIC
+        if (!volume.muted) {
+            manager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+            systemBeforeMute = volume.index
+        } else {
+            // Prefer Android's retained level for the current output device. A
+            // stream explicitly dragged to zero may have no audible level left.
+            manager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+            if (manager.getStreamVolume(stream) <= volume.min) {
+                val restore = (systemBeforeMute ?: (volume.min + 1)).coerceIn(volume.min + 1, volume.max)
+                manager.setStreamVolume(stream, restore, 0)
+            }
+            systemBeforeMute = null
+        }
+    }
+
+    private fun changeSystemVolume(change: (AudioManager, SystemVolume) -> Unit) {
+        worker.post {
+            runCatching {
+                val manager = audio ?: return@runCatching
+                val volume = readSystemVolume(manager)
+                if (volume.adjustable) change(manager, volume)
+            }.onFailure { NeXtepLog.warn("app_volume", "Unable to set system media volume", it) }
+            publish()
+        }
+    }
+
+    private fun readSystemVolume(manager: AudioManager): SystemVolume {
+        val min = manager.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+        val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val index = if (manager.isStreamMute(AudioManager.STREAM_MUSIC)) min
+            else manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return SystemVolume(min, max, index, max > min && !manager.isVolumeFixed)
     }
 
     fun beginAdjustment(key: Key) {
@@ -136,7 +230,7 @@ internal class AppVolumeController private constructor(private val context: Cont
         if (percent == 0 && previous > 0) beforeMute[key] = adjustmentStarts[key] ?: previous
         if (percent == 100) volumes.remove(key) else volumes[key] = percent
         groups[key]?.players?.forEach { applyVolume(it, percent) }
-        publish(true)
+        publish()
     }
 
     private fun refresh(configurations: List<AudioPlaybackConfiguration>? = null) {
@@ -200,7 +294,8 @@ internal class AppVolumeController private constructor(private val context: Cont
                 NeXtepLog.warn("app_volume", "Unable to read privileged playback configurations", result.exceptionOrNull())
             }
         } else readFailureLogged = false
-        publish(result.isSuccess)
+        playbackAvailable = result.isSuccess
+        publish()
         stopIdleCallback()
     }
 
@@ -293,14 +388,15 @@ internal class AppVolumeController private constructor(private val context: Cont
             AppLanguage.string(context, R.string.app_user_label, label, userId), badged)
     }.getOrNull()
 
-    private fun publish(available: Boolean) {
+    private fun publish() {
         if (listeners.isEmpty()) return
         val entries = groups.values.filter { group -> group.players.any { it.started } }.map { group ->
             val app = group.app
             Entry(app.key, app.label, app.icon, volumes[app.key] ?: 100,
                 group.players.any { it.started && it.supportsGain && it.proxy != null && it.key !in failedPlayers })
         }.sortedWith(compareBy<Entry> { it.label }.thenBy { it.key.uid })
-        val snapshot = Snapshot(available, entries)
+        val systemVolume = runCatching { audio?.let(::readSystemVolume) }.getOrNull()
+        val snapshot = Snapshot(playbackAvailable, entries, systemVolume)
         val version = ++publishVersion
         listeners.toList().forEach { listener -> main.post { if (version == publishVersion) listener(snapshot) } }
     }
@@ -309,6 +405,8 @@ internal class AppVolumeController private constructor(private val context: Cont
         private const val USER_RANGE = 100_000
         private const val FIRST_APP_ID = 10_000
         private const val REFRESH_MS = 1_500L
+        private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+        private const val VOLUME_STREAM_EXTRA = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         private val MEDIA_USAGES = setOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN)
         private var instance: AppVolumeController? = null
 

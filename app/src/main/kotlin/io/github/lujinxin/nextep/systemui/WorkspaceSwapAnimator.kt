@@ -35,7 +35,6 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
         start: RectF, sourceBounds: RectF, targetBounds: RectF,
         host: FrameLayout,
         backdrop: Drawable?,
-        stationaryBackground: Bitmap?,
         durationMs: Int,
         returningHome: Boolean,
         move: () -> Boolean,
@@ -48,12 +47,15 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
         ) {
             source?.recycle()
             if (target !== source) target?.recycle()
-            stationaryBackground?.recycle()
             try { move() } finally { onFinished() }
             return
         }
         val token = ++generation
-        val preview = SwapPreviewView(context, source, target, start, sourceBounds, targetBounds, backdrop, stationaryBackground)
+        // In portrait, move under the full-size app preview first. As the preview
+        // shrinks the actual launcher page is revealed. A landscape move can rotate
+        // the host, so finish that animation in its original axes before moving.
+        val revealHome = returningHome && host.height > host.width
+        val preview = SwapPreviewView(context, source, target, start, sourceBounds, targetBounds, backdrop, revealHome)
         // Reuse the non-touchable full-display content panel. Creating and
         // removing another system window can disturb HOME visibility on exchange.
         val added = runCatching {
@@ -70,7 +72,21 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
         }
         overlay = preview
         completion = onFinished
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+        fun moveAfterPreview(onReady: () -> Unit) {
+            afterFrame(preview, token) {
+                val moved = runCatching(move).onFailure {
+                    NeXtepLog.warn("workspace_swap", "Exchange callback failed", it)
+                }.getOrDefault(false)
+                if (generation != token) return@afterFrame
+                if (!moved) {
+                    cancel()
+                    return@afterFrame
+                }
+                val delay = if (returningHome && !revealHome) HOME_HANDOFF_DELAY_MS else MIN_HANDOFF_DELAY_MS
+                awaitLiveFrame(preview, token, SystemClock.uptimeMillis(), delay, isLiveReady, onReady)
+            }
+        }
+        val motion = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = WorkspaceConfigContract.normalizeSwapAnimationDurationMs(durationMs).toLong()
             interpolator = PathInterpolator(0.22f, 0f, 0.12f, 1f)
             addUpdateListener {
@@ -82,28 +98,21 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
                     if (generation != token) return
                     animator = null
                     preview.progress = 1f
-                    // Wait for the final preview to reach the render swap chain
-                    // before a synchronous Binder move can block task relayout.
-                    preview.viewTreeObserver.registerFrameCommitCallback {
-                        preview.post {
-                            if (generation != token) return@post
-                            val moved = runCatching(move).onFailure {
-                                NeXtepLog.warn("workspace_swap", "Exchange callback failed", it)
-                            }.getOrDefault(false)
-                            if (generation != token) return@post
-                            if (!moved) {
-                                cancel()
-                                return@post
-                            }
-                            val handoffDelay = if (returningHome) HOME_HANDOFF_DELAY_MS else MIN_HANDOFF_DELAY_MS
-                            awaitLiveFrame(preview, token, SystemClock.uptimeMillis(), handoffDelay, isLiveReady)
-                        }
-                    }
-                    preview.invalidate()
+                    if (revealHome) afterFrame(preview, token) { this@WorkspaceSwapAnimator.cancel() }
+                    else moveAfterPreview { this@WorkspaceSwapAnimator.cancel() }
                 }
             })
-            start()
         }
+        animator = motion
+        if (revealHome) moveAfterPreview { motion.start() } else motion.start()
+    }
+
+    private fun afterFrame(preview: SwapPreviewView, token: Int, action: () -> Unit) {
+        // Commit the covering frame before a synchronous Binder move can block relayout.
+        preview.viewTreeObserver.registerFrameCommitCallback {
+            preview.post { if (generation == token) action() }
+        }
+        preview.invalidate()
     }
 
     private fun awaitLiveFrame(
@@ -112,19 +121,18 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
         movedAt: Long,
         minimumDelayMs: Long,
         isLiveReady: () -> Boolean,
+        onReady: () -> Unit,
     ) {
         if (generation != token) return
         val elapsed = SystemClock.uptimeMillis() - movedAt
         val ready = elapsed >= minimumDelayMs && runCatching(isLiveReady).getOrDefault(false)
         if (ready || elapsed >= MAX_HANDOFF_DELAY_MS) {
             if (!ready) NeXtepLog.warn("workspace_swap", "Live frame handoff timed out")
-            // Reveal the live buffers together on the next frame. Crossfading
-            // different app frames creates double edges and makes the tail blur.
             preview.postOnAnimation {
-                if (generation == token) cancel()
+                if (generation == token) onReady()
             }
         } else {
-            preview.postOnAnimation { awaitLiveFrame(preview, token, movedAt, minimumDelayMs, isLiveReady) }
+            preview.postOnAnimation { awaitLiveFrame(preview, token, movedAt, minimumDelayMs, isLiveReady, onReady) }
         }
     }
 
@@ -159,7 +167,7 @@ private class SwapPreviewView(
     private val sourceBounds: RectF,
     private val targetBounds: RectF,
     private val backdrop: Drawable?,
-    private val stationaryBackground: Bitmap?,
+    revealHome: Boolean,
 ) : View(context) {
     var progress = 0f
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -168,7 +176,8 @@ private class SwapPreviewView(
     private val fitted = RectF()
     private val sourceRect = Rect()
     private val backdropClip = Path().apply {
-        addRect(sourceBounds, Path.Direction.CW)
+        // A pre-moved app already has a live slot. Mask it until the preview lands.
+        addRect(if (revealHome) targetBounds else sourceBounds, Path.Direction.CW)
         if (target != null) addRect(targetBounds, Path.Direction.CW)
     }
     private var released = false
@@ -188,7 +197,6 @@ private class SwapPreviewView(
         backdrop?.draw(canvas)
         canvas.restoreToCount(save)
 
-        stationaryBackground?.let { canvas.drawBitmap(it, null, sourceBounds, bitmapPaint) }
         if (target != null) drawFrame(canvas, target, targetBounds, sourceBounds)
         drawFrame(canvas, source, start, targetBounds)
     }
@@ -218,6 +226,5 @@ private class SwapPreviewView(
         released = true
         source.recycle()
         if (target !== source) target?.recycle()
-        stationaryBackground?.recycle()
     }
 }

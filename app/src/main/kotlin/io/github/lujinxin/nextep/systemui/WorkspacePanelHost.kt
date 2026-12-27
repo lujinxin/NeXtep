@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import java.lang.reflect.Proxy
+import java.util.WeakHashMap
 
 /** Rotate panel content as a view subtree so Android also transforms touch and drag events. */
 internal class WorkspacePanelHost(context: Context, content: View, managesTouchRegion: Boolean = false) : ViewGroup(context) {
@@ -19,6 +20,7 @@ internal class WorkspacePanelHost(context: Context, content: View, managesTouchR
     private var floatingPipBounds: Rect? = null
     private val screenOrigin = IntArray(2)
     private val windowPipBounds = Rect()
+    private val glassBackdropViews = WeakHashMap<View, Unit>()
     private val touchRegion = if (managesTouchRegion) WorkspaceTouchRegion(this) { region ->
         region.set(0, 0, width, height)
         subtractFloatingPip(region)
@@ -63,10 +65,19 @@ internal class WorkspacePanelHost(context: Context, content: View, managesTouchR
         if (projection.request(width, height, rotation)) requestLayout()
     }
 
+    fun trackGlassBackdrop(view: View) {
+        glassBackdropViews[view] = Unit
+    }
+
+    fun invalidateGlassBackdrops() {
+        for (view in glassBackdropViews.keys) view.invalidate()
+    }
+
     fun setPanelBackground(drawable: Drawable) {
         // The background uses the same logical axes and render node as the
         // controls. It must not switch independently of their replacement buffer.
         getChildAt(0).background = drawable
+        invalidateGlassBackdrops()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
