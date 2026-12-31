@@ -36,9 +36,12 @@ object ColorOsLauncherHook {
             HookGuard.run("launcher_recents_card_touch") { ColorOsRecentsTouchHook.install(module, classLoader) }
             HookGuard.run("launcher_main_activity") { installMainActivityHook(module) }
         }
-        HookGuard.run("launcher_menu_geometry") { LauncherMenuGeometryController.install(module, classLoader) }
+        val menu = LauncherMenuBinding.resolve(classLoader)
+        HookGuard.run("launcher_menu_geometry") {
+            LauncherMenuGeometryController.install(module, classLoader, menu?.placement)
+        }
         HookGuard.run("launcher_shortcut_menu") {
-            LauncherShortcutMenuController.install(module)
+            LauncherShortcutMenuController.install(module, menu)
         }
         HookGuard.run("launcher_dialog_layout") {
             Class.forName("android.view.WindowManagerGlobal").declaredMethods

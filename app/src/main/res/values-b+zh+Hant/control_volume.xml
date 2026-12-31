@@ -6,4 +6,9 @@
     <string name="control_volume_app">%1$s 音量</string>
     <string name="control_volume_mute">將 %1$s 設為靜音</string>
     <string name="control_volume_unmute">取消 %1$s 靜音</string>
+    <string name="control_volume_player">%1$s 播放器 %2$d</string>
+    <string name="control_volume_relative">%1$s 音量，依應用程式音量的百分比調整</string>
+    <string name="control_volume_unconfirmed">音量設定尚未確認生效</string>
+    <string name="control_volume_retry">重新套用音量設定</string>
+    <string name="control_volume_limited">部分播放器不支援音量調整</string>
 </resources>

@@ -120,6 +120,7 @@ internal class ControlAreaPager(
     fun setWorkspaceState(visible: Boolean, locked: Boolean) {
         tasks.setWorkspaceVisible(visible && !locked)
         volumes.setWorkspaceVisible(visible && !locked)
+        if (visible && !locked) AppVolumeController.onTasksChanged()
         if (!visible || locked) {
             cancelGesture()
             showPage(0, animate = false)

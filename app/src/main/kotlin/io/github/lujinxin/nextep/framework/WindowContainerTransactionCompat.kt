@@ -35,6 +35,42 @@ object WindowContainerTransactionCompat {
     internal fun promoteToDefaultDisplay(token: Any, densityDpi: Int, mode: Int): Result<Unit> =
         reparentToDefaultDisplay(token, Rect(), densityDpi, mode, toTop = true)
 
+    /** Keep both displays populated during an exchange. A missing display-area
+     * token means this Shell cannot use the paired path. */
+    internal fun exchangeFullscreenTasks(
+        toSlot: Any,
+        toMain: Any,
+        slotDisplayId: Int,
+        slotDensity: Int,
+        mainDensity: Int,
+        beforeApply: () -> Unit,
+    ): Result<Unit>? {
+        val mainArea = defaultTaskDisplayArea ?: return null
+        val slotArea = taskDisplayAreas[slotDisplayId] ?: return null
+        if (slotDisplayId <= 0 || mainArea == slotArea || toSlot == toMain) return null
+        return runCatching {
+            val transaction = Class.forName("android.window.WindowContainerTransaction")
+                .getDeclaredConstructor().newInstance()
+            fun move(token: Any, parent: Any, density: Int) {
+                invoke(transaction, "setBounds", token, Rect())
+                invoke(transaction, "setDensityDpi", token, density)
+                invoke(transaction, "reparent", token, parent, true)
+            }
+            move(toSlot, slotArea, slotDensity)
+            move(toMain, mainArea, mainDensity)
+            beforeApply()
+            applyTransaction(transaction)
+        }
+    }
+
+    /** Reorder within the slot, without moving HOME or bringing the main task forward. */
+    internal fun raiseSlotTask(token: Any): Result<Unit> = runCatching {
+        val transaction = Class.forName("android.window.WindowContainerTransaction")
+            .getDeclaredConstructor().newInstance()
+        invoke(transaction, "reorder", token, true)
+        applyTransaction(transaction)
+    }
+
     private fun reparentToDefaultDisplay(
         token: Any,
         bounds: Rect,

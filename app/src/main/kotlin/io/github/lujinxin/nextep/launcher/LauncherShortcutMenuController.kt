@@ -14,7 +14,7 @@ import java.util.WeakHashMap
 internal object LauncherShortcutMenuController {
     private val originalTypes = WeakHashMap<PopupWindow, Int>()
 
-    fun install(module: XposedModule) {
+    fun install(module: XposedModule, menu: LauncherMenuBinding?) {
         val show = PopupWindow::class.java.getDeclaredMethod(
             "invokePopup", WindowManager.LayoutParams::class.java,
         ).apply { isAccessible = true }
@@ -22,7 +22,7 @@ internal object LauncherShortcutMenuController {
             override fun intercept(chain: XposedInterface.Chain): Any? {
                 val popup = chain.thisObject as? PopupWindow
                 val params = chain.getArg(0) as? WindowManager.LayoutParams
-                if (popup != null && params != null && isWorkspaceMenu(popup)) {
+                if (popup != null && params != null && isWorkspaceMenu(popup, menu)) {
                     originalTypes.putIfAbsent(popup, popup.windowLayoutType)
                     // Raising a child View cannot escape HOME's application window layer.
                     // Use the native window layer for BOTH drawing and InputDispatcher order.
@@ -65,19 +65,21 @@ internal object LauncherShortcutMenuController {
         }
     }
 
-    private fun isWorkspaceMenu(popup: PopupWindow): Boolean {
+    private fun isWorkspaceMenu(popup: PopupWindow, menu: LauncherMenuBinding?): Boolean {
         if (!LauncherTransformController.isActive()) return false
         val content = popup.contentView ?: return false
         if (!LauncherPackageResolver.isCurrentHome(content.context)) return false
         if (!Settings.canDrawOverlays(content.context)) return false
-        // Do not promote ordinary app dialogs, folders or other launcher's popups.
-        return hasMenuRoot(content)
+        // Only accept an obfuscated root on the popup that declares its placement method.
+        val rootType = menu?.takeIf { it.placement.declaringClass.isInstance(popup) }?.rootType
+        return hasMenuRoot(content, rootType)
     }
 
-    private fun hasMenuRoot(view: View): Boolean {
+    private fun hasMenuRoot(view: View, rootType: Class<out View>?): Boolean {
+        if (rootType?.isInstance(view) == true) return true
         if (generateSequence(view.javaClass as Class<*>?) { it.superclass }
                 .any { it.name == "com.coui.appcompat.poplist.COUIPopupMenuRootView" }) return true
-        return view is ViewGroup && (0 until view.childCount).any { hasMenuRoot(view.getChildAt(it)) }
+        return view is ViewGroup && (0 until view.childCount).any { hasMenuRoot(view.getChildAt(it), rootType) }
     }
 
     private fun fitWindow(params: WindowManager.LayoutParams) {

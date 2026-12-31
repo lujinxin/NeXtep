@@ -11,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-14%2B-3DDC84?style=flat&logo=android&logoColor=white" alt="Android 14+（14/15 为实验性适配）">
   <img src="https://img.shields.io/github/v/release/lujinxin/NeXtep?display_name=tag&sort=semver" alt="最新版本">
-  <img src="https://img.shields.io/badge/status-stable-2EA44F?style=flat" alt="状态：正式版">
+  <img src="https://img.shields.io/badge/status-beta-F59E0B?style=flat" alt="状态：测试版">
   <img src="https://img.shields.io/badge/Root-Required-C62828?style=flat" alt="需要 Root">
   <img src="https://img.shields.io/badge/license-Apache--2.0-4C1?style=flat" alt="Apache 2.0 许可证">
   <img src="https://img.shields.io/badge/LSPosed-Module-3F51B5?style=flat" alt="LSPosed 模块">
@@ -32,7 +32,7 @@
 
 本项目主要适配**一加 PLK110**，此前已在 **Android 16 / ColorOS 16** 上验证，近期功能与兼容性验证基于 **Android 17 / ColorOS 17**。项目依赖 Android 和 ColorOS 的私有行为，因此**其他设备、系统版本和厂商桌面需要经过适配**。
 
-**正式版 2.3.2** · 测试版源码位于 [beta 分支](https://github.com/lujinxin/NeXtep/tree/beta)。
+**测试版 2.3.3 beta1** · 正式版源码位于 [main 分支](https://github.com/lujinxin/NeXtep/tree/main)。
 
 [下载与更新记录](https://github.com/lujinxin/NeXtep/releases) · [哔哩哔哩演示视频](https://www.bilibili.com/video/BV1iKHj6fEtL)
 
@@ -151,11 +151,14 @@
 | 控件 | 行为 |
 |------|------|
 | 系统总音量 | 上下拖动调节系统媒体音量，点击下方图标静音或恢复。使用手机音量键调整媒体音量时，滑杆同步更新。 |
-| 应用音量 | 上下拖动滑杆，独立调节对应应用的音量（0%–100%）。 |
-| 静音/恢复 | 点击应用图标静音，再次点击恢复上次的非零音量。 |
+| 应用音量 | 无编号的滑杆控制整个应用（0%–100%）。应用切到后台或更换播放器后仍沿用此设置。 |
+| 编号滑杆 | 同一应用有多路播放器同时播放时，每一路可单独调节。编号滑杆的百分比以应用音量为基准。 |
+| 静音/恢复 | 点击滑杆下方的图标，静音整个应用或单路播放器。再次点击恢复该滑杆上次的非零音量。 |
 | 应用分身 | 应用本体和系统分身分别显示并独立调节。 |
 
-独立调节需要播放器支持。每个应用的实际音量仍受系统媒体总音量限制。
+编号跟随播放器，与窗口位置无关。播放器释放后，对应的单路设置随之清除。如果两个窗口共用一个播放器，只能一起调节。
+
+实际音量仍受系统媒体总音量限制。滑杆显示「—」表示无法调节，百分比旁的星号表示有播放器不支持调节。黄色感叹号表示设置可能未完全生效，轻点感叹号可重试。
 
 ### 修复横幅通知
 

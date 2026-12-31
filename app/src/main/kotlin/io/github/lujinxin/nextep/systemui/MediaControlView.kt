@@ -16,13 +16,14 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
+import com.qyin.liquidglass.GlassLens
 import io.github.lujinxin.nextep.R
 import io.github.lujinxin.nextep.config.AppLanguage
 import io.github.lujinxin.nextep.logging.NeXtepLog
@@ -33,6 +34,7 @@ internal class MediaControlView(
     context: Context,
     private val onSessionClicked: (MediaController) -> Unit,
 ) : LinearLayout(context) {
+    private val density = resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
     private val sessionManager = context.getSystemService(MediaSessionManager::class.java)
     private val artwork = ImageView(context).apply {
@@ -43,10 +45,17 @@ internal class MediaControlView(
     private val previous = controlButton(PlaybackIcon.PREVIOUS, AppLanguage.string(context, R.string.media_previous)) { transport { skipToPrevious() } }
     private val playPause = controlButton(PlaybackIcon.PLAY, AppLanguage.string(context, R.string.media_play)) { togglePlayback() }
     private val next = controlButton(PlaybackIcon.NEXT, AppLanguage.string(context, R.string.media_next)) { transport { skipToNext() } }
-    private val cardBackground = GradientDrawable().apply {
+    private val panelGlass = GlassLens()
+    // Match the sidebar selector's unselected track, with a narrow rim on the taller card.
+    private val panelStyle = workspaceSelectorGlass().apply {
+        radius(CARD_RADIUS_DP)
+        thickness = 0.28f
+    }
+    private val panelWallpaper = WorkspaceGlassWallpaper(this)
+    private val albumTint = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(10).toFloat()
-        orientation = GradientDrawable.Orientation.TL_BR
+        cornerRadius = CARD_RADIUS_DP * density
+        orientation = GradientDrawable.Orientation.LEFT_RIGHT
     }
     private var wallpaperLight = false
     private var artworkSource: Bitmap? = null
@@ -78,9 +87,9 @@ internal class MediaControlView(
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(8), dp(5), dp(8), dp(5))
-        background = cardBackground
-        addView(artwork, LayoutParams(dp(46), dp(46)))
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        setWillNotDraw(false)
+        addView(artwork, squareParams(ARTWORK_SIZE_DP))
         addView(
             LinearLayout(context).apply {
                 orientation = VERTICAL
@@ -91,21 +100,59 @@ internal class MediaControlView(
             },
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1f),
         )
-        addView(previous, LayoutParams(dp(40), LayoutParams.MATCH_PARENT))
-        addView(playPause, LayoutParams(dp(40), LayoutParams.MATCH_PARENT))
-        addView(next, LayoutParams(dp(40), LayoutParams.MATCH_PARENT))
+        addView(previous, squareParams(CONTROL_TARGET_DP))
+        addView(playPause, squareParams(CONTROL_TARGET_DP))
+        addView(next, squareParams(CONTROL_TARGET_DP))
         setOnClickListener { openSession() }
         renderNoMedia()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
-            val artworkSize = minOf(dp(46),
-                (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(1))
-            artwork.layoutParams.width = artworkSize
-            artwork.layoutParams.height = artworkSize
+        val availableHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+            Int.MAX_VALUE
+        } else {
+            (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
         }
+        artwork.setSquareSize(minOf(dp(ARTWORK_SIZE_DP), availableHeight))
+        val controlSize = minOf(dp(CONTROL_TARGET_DP), availableHeight)
+        previous.setSquareSize(controlSize)
+        playPause.setSquareSize(controlSize)
+        next.setSquareSize(controlSize)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        albumTint.setBounds(0, 0, w, h)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val atlas = if (canvas.isHardwareAccelerated) {
+            panelWallpaper.sampledAtlas(0, 0, width, height)
+        } else {
+            null
+        }
+        panelGlass.frameTime(System.nanoTime())
+        if (atlas == null || !panelGlass.drawSampled(
+                canvas, w / 2f, h / 2f, w, h, 1f, 1f,
+                0f, 0f, 0f, 0f, GlassLens.BASE, panelStyle, density, atlas, 0f,
+            )
+        ) {
+            panelGlass.draw(canvas, w / 2f, h / 2f, w, h, 1f, 1f,
+                0f, 0f, 0f, 0f, GlassLens.BASE, panelStyle, density, panelWallpaper.source())
+        }
+        if (albumColors != null) albumTint.draw(canvas)
+    }
+
+    fun invalidateGlassBackdrop() {
+        invalidate()
+        previous.invalidate()
+        playPause.invalidate()
+        next.invalidate()
     }
 
     fun setPageActive(active: Boolean) {
@@ -142,6 +189,8 @@ internal class MediaControlView(
 
     override fun onDetachedFromWindow() {
         stopListening()
+        panelGlass.release()
+        panelWallpaper.releaseAtlas()
         super.onDetachedFromWindow()
     }
 
@@ -296,23 +345,19 @@ internal class MediaControlView(
 
     private fun applyCardAppearance(colors: MediaArtworkPalette.Colors?) {
         albumColors = colors
-        val darkText = colors == null && wallpaperLight
-        if (colors == null) {
-            // The parent already draws the frosted wallpaper. Reveal it rather than blurring twice.
-            cardBackground.colors = null
-            cardBackground.setColor(if (darkText) Color.argb(48, 255, 255, 255)
-                else Color.argb(70, 16, 24, 34))
-        } else {
-            cardBackground.colors = intArrayOf(colors.start, colors.end)
-        }
-        cardBackground.setStroke(dp(1), if (darkText) Color.argb(38, 27, 39, 54)
-            else Color.argb(55, 255, 255, 255))
-        val foreground = if (darkText) Color.rgb(26, 34, 46) else Color.WHITE
+        // Keep the artwork accent near the cover without replacing the wallpaper behind the lenses.
+        if (colors != null) albumTint.colors = intArrayOf(
+            ColorUtils.setAlphaComponent(colors.start, 44),
+            ColorUtils.setAlphaComponent(colors.end, 0),
+        )
+        val foreground = if (wallpaperLight) Color.rgb(26, 34, 46) else 0xFFF5FBFF.toInt()
+        panelStyle.foreground = foreground
         title.setTextColor(foreground)
-        artist.setTextColor(if (darkText) Color.rgb(73, 83, 98) else Color.rgb(220, 229, 238))
-        previous.setGlyphColor(foreground)
-        playPause.setGlyphColor(foreground)
-        next.setGlyphColor(foreground)
+        artist.setTextColor(if (wallpaperLight) Color.rgb(73, 83, 98) else Color.rgb(220, 229, 238))
+        previous.tint = foreground
+        playPause.tint = foreground
+        next.tint = foreground
+        invalidate()
     }
 
     private fun togglePlayback() {
@@ -404,6 +449,7 @@ internal class MediaControlView(
         setTextColor(color)
         gravity = Gravity.CENTER_VERTICAL
         maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
     }
 
     private fun controlButton(
@@ -412,8 +458,6 @@ internal class MediaControlView(
         action: () -> Unit,
     ) = PlaybackControlButton(context, icon).apply {
         contentDescription = description
-        isClickable = true
-        isFocusable = true
         setOnClickListener { action() }
     }
 
@@ -425,30 +469,24 @@ internal class MediaControlView(
     private fun firstText(vararg values: String?): String =
         values.firstOrNull { !it.isNullOrBlank() }.orEmpty()
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun squareParams(sizeDp: Int) = LayoutParams(dp(sizeDp), dp(sizeDp))
+
+    private fun View.setSquareSize(size: Int) {
+        layoutParams.width = size
+        layoutParams.height = size
+    }
+
+    private fun dp(value: Int): Int = (value * density).toInt()
 
     private enum class PlaybackIcon { PREVIOUS, PLAY, PAUSE, NEXT }
 
     /** Shared geometry keeps transport icons independent of fonts and text scaling. */
-    private class PlaybackControlButton(context: Context, initialIcon: PlaybackIcon) : View(context) {
-        private val density = resources.displayMetrics.density
-        private val glyph = Path()
-        private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-            pathEffect = CornerPathEffect(0.6f)
-        }
-        private val feedbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(30, 255, 255, 255)
-        }
+    private class PlaybackControlButton(context: Context, initialIcon: PlaybackIcon) :
+        WorkspaceIconButton(context, stroke = 0f, iconSize = 20f) {
+        private val corners = CornerPathEffect(0.6f)
         private var icon = initialIcon
-        private val glass = WorkspaceGlassDrawable(
-            density, material = if (initialIcon == PlaybackIcon.PLAY) 0.1f else 0.14f,
-            primary = initialIcon == PlaybackIcon.PLAY,
-        )
 
         init {
-            background = glass
             updateGlyph()
         }
 
@@ -459,15 +497,8 @@ internal class MediaControlView(
             invalidate()
         }
 
-        fun setGlyphColor(color: Int) {
-            if (glyphPaint.color == color) return
-            glyphPaint.color = color
-            glass.setForegroundColor(color)
-            feedbackPaint.color = ColorUtils.setAlphaComponent(color, 30)
-            invalidate()
-        }
-
         private fun updateGlyph() {
+            val glyph = fill
             glyph.reset()
             when (icon) {
                 PlaybackIcon.PLAY -> {
@@ -494,36 +525,24 @@ internal class MediaControlView(
             }
         }
 
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val size = minOf(24f * density, width.toFloat(), height.toFloat())
-            if (size <= 0f) return
+        override fun drawGlyph(canvas: Canvas, paint: Paint) {
+            paint.style = Paint.Style.FILL
             if (isEnabled && isFocused && !isInTouchMode) {
-                canvas.drawCircle(width / 2f, height / 2f,
-                    minOf(18f * density, width / 2f, height / 2f), feedbackPaint)
+                paint.alpha = 30
+                canvas.drawCircle(12f, 12f, 21.6f, paint)
+                paint.color = tint
             }
-            val save = canvas.save()
-            canvas.translate(
-                (width - size) / 2f + glass.contentOffsetX, (height - size) / 2f + glass.contentOffsetY,
-            )
-            canvas.scale(glass.contentScale, glass.contentScale, size / 2f, size / 2f)
-            canvas.scale(size / 24f, size / 24f)
-            canvas.drawPath(glyph, glyphPaint)
-            canvas.restoreToCount(save)
-        }
-
-        override fun drawableStateChanged() {
-            super.drawableStateChanged()
-            invalidate()
-        }
-
-        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-            super.onInitializeAccessibilityNodeInfo(info)
-            info.className = "android.widget.Button"
+            paint.pathEffect = corners
+            canvas.drawPath(fill, paint)
+            paint.pathEffect = null
         }
     }
 
     private companion object {
+        const val CARD_RADIUS_DP = 10f
+        const val ARTWORK_SIZE_DP = 46
+        const val CONTROL_TARGET_DP = 48
+
         // Session and playback callbacks update immediately; this is only an
         // OEM missed-callback fallback, not a playback-position ticker.
         const val REFRESH_INTERVAL_MS = 10_000L

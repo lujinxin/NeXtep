@@ -51,6 +51,7 @@ object SystemUiRuntime {
     private val taskRefreshQueued = AtomicBoolean(false)
     private val taskRefresh = Runnable {
         taskRefreshQueued.set(false)
+        AppVolumeController.onTasksChanged()
         if (::windowController.isInitialized) windowController.onTasksChanged()
     }
 
@@ -188,6 +189,13 @@ object SystemUiRuntime {
         if (!initialized.compareAndSet(false, true)) return
         try {
             applicationContext = context.applicationContext ?: context
+            // Restore saved app levels without waiting for the volume page to open.
+            // Keep preferences I/O off SystemUI's main thread and skip unused mixers.
+            configExecutor.execute {
+                runCatching {
+                    if (AppVolumeLevels.hasSaved(applicationContext)) AppVolumeController.get(applicationContext)
+                }.onFailure { NeXtepLog.warn("app_volume", "Mixer restore unavailable", it) }
+            }
             LauncherAppCatalogContract.register(applicationContext)
             TaskSurfaceCompat.initializeTaskAccess(applicationContext)
             WorkspaceDisplayTransitionHook.initialize(applicationContext)

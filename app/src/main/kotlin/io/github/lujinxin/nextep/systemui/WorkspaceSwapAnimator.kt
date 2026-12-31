@@ -12,10 +12,13 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.SystemClock
+import android.view.SurfaceControl
 import android.view.View
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import androidx.core.view.doOnPreDraw
 import io.github.lujinxin.nextep.config.WorkspaceConfigContract
 import io.github.lujinxin.nextep.logging.NeXtepLog
 import io.github.lujinxin.nextep.workspace.WorkspaceTransitionSpec
@@ -54,7 +57,7 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
         // In portrait, move under the full-size app preview first. As the preview
         // shrinks the actual launcher page is revealed. A landscape move can rotate
         // the host, so finish that animation in its original axes before moving.
-        val revealHome = returningHome && host.height > host.width
+        var revealHome = returningHome && host.height > host.width
         val preview = SwapPreviewView(context, source, target, start, sourceBounds, targetBounds, backdrop, revealHome)
         // Reuse the non-touchable full-display content panel. Creating and
         // removing another system window can disturb HOME visibility on exchange.
@@ -72,19 +75,17 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
         }
         overlay = preview
         completion = onFinished
-        fun moveAfterPreview(onReady: () -> Unit) {
-            afterFrame(preview, token) {
-                val moved = runCatching(move).onFailure {
-                    NeXtepLog.warn("workspace_swap", "Exchange callback failed", it)
-                }.getOrDefault(false)
-                if (generation != token) return@afterFrame
-                if (!moved) {
-                    cancel()
-                    return@afterFrame
-                }
-                val delay = if (returningHome && !revealHome) HOME_HANDOFF_DELAY_MS else MIN_HANDOFF_DELAY_MS
-                awaitLiveFrame(preview, token, SystemClock.uptimeMillis(), delay, isLiveReady, onReady)
+        fun moveAndAwaitLiveFrame(onReady: () -> Unit) {
+            val moved = runCatching(move).onFailure {
+                NeXtepLog.warn("workspace_swap", "Exchange callback failed", it)
+            }.getOrDefault(false)
+            if (generation != token) return
+            if (!moved) {
+                cancel()
+                return
             }
+            val delay = if (returningHome && !revealHome) HOME_HANDOFF_DELAY_MS else MIN_HANDOFF_DELAY_MS
+            awaitLiveFrame(preview, token, SystemClock.uptimeMillis(), delay, isLiveReady, onReady)
         }
         val motion = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = WorkspaceConfigContract.normalizeSwapAnimationDurationMs(durationMs).toLong()
@@ -98,20 +99,89 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
                     if (generation != token) return
                     animator = null
                     preview.progress = 1f
-                    if (revealHome) afterFrame(preview, token) { this@WorkspaceSwapAnimator.cancel() }
-                    else moveAfterPreview { this@WorkspaceSwapAnimator.cancel() }
+                    afterFrame(preview, token) {
+                        if (revealHome) this@WorkspaceSwapAnimator.cancel()
+                        else moveAndAwaitLiveFrame { this@WorkspaceSwapAnimator.cancel() }
+                    }
                 }
             })
         }
         animator = motion
-        if (revealHome) moveAfterPreview { motion.start() } else motion.start()
+        if (!revealHome) {
+            motion.start()
+            return
+        }
+        awaitParkingCover(preview, token) { presented ->
+            if (presented) {
+                moveAndAwaitLiveFrame { motion.start() }
+            } else {
+                // A missing callback must never authorize moving the live app out
+                // from under an unpainted preview. Use the animation-first path.
+                revealHome = false
+                preview.maskMainDuringMotion()
+                motion.start()
+            }
+        }
+    }
+
+    private fun awaitParkingCover(preview: SwapPreviewView, token: Int, onReady: (Boolean) -> Unit) {
+        val handler = preview.handler ?: return cancel()
+        var resolved = false
+        val fallback = Runnable {
+            if (generation != token || resolved) return@Runnable
+            resolved = true
+            if (!preview.isAttachedToWindow) cancel() else onReady(false)
+        }
+        val presented = Runnable {
+            if (generation != token || resolved) return@Runnable
+            handler.removeCallbacks(fallback)
+            if (!preview.hasMainCover()) {
+                fallback.run()
+                return@Runnable
+            }
+            resolved = true
+            onReady(true)
+        }
+        handler.postDelayed(fallback, COMMIT_TIMEOUT_MS)
+        // A View frame commit only means submitted. Tie the signal to the
+        // compositor transaction containing this full-size preview's first draw.
+        preview.doOnPreDraw {
+            if (generation != token || resolved) return@doOnPreDraw
+            val queued = runCatching {
+                SurfaceControl.Transaction().use { transaction ->
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        transaction.addTransactionCompletedListener(context.mainExecutor) { presented.run() }
+                    } else {
+                        // Android 14 exposes a compositor commit, before presentation.
+                        transaction.addTransactionCommittedListener(context.mainExecutor) {
+                            if (generation == token && !resolved) preview.postOnAnimation(presented)
+                        }
+                    }
+                    preview.rootSurfaceControl?.applyTransactionOnDraw(transaction) == true
+                }
+            }.onFailure {
+                NeXtepLog.warn("workspace_swap", "Unable to synchronize parking cover", it)
+            }.getOrDefault(false)
+            if (!queued) handler.post(fallback)
+        }
+        preview.invalidate()
     }
 
     private fun afterFrame(preview: SwapPreviewView, token: Int, action: () -> Unit) {
         // Commit the covering frame before a synchronous Binder move can block relayout.
-        preview.viewTreeObserver.registerFrameCommitCallback {
-            preview.post { if (generation == token) action() }
+        // A discarded frame (e.g. proximity blanking) may never report a commit.
+        val handler = preview.handler ?: return cancel()
+        var dispatched = false
+        val proceed = Runnable {
+            if (generation != token || dispatched) return@Runnable
+            dispatched = true
+            action()
         }
+        preview.viewTreeObserver.registerFrameCommitCallback {
+            handler.removeCallbacks(proceed)
+            handler.post(proceed)
+        }
+        handler.postDelayed(proceed, COMMIT_TIMEOUT_MS)
         preview.invalidate()
     }
 
@@ -152,6 +222,7 @@ internal class WorkspaceSwapAnimator(private val context: Context) {
     }
 
     private companion object {
+        const val COMMIT_TIMEOUT_MS = 120L
         const val MIN_HANDOFF_DELAY_MS = 80L
         // HOME's wallpaper zoom can continue after the task has resumed.
         const val HOME_HANDOFF_DELAY_MS = WorkspaceTransitionSpec.DURATION_MS + MIN_HANDOFF_DELAY_MS
@@ -181,6 +252,19 @@ private class SwapPreviewView(
         if (target != null) addRect(targetBounds, Path.Direction.CW)
     }
     private var released = false
+    private var drewMainCover = false
+
+    fun hasMainCover(): Boolean {
+        val host = parent as? View ?: return false
+        return drewMainCover && !released && isAttachedToWindow && isShown &&
+            windowVisibility == VISIBLE && host.alpha == 1f &&
+            host.translationX == 0f && host.translationY == 0f
+    }
+
+    fun maskMainDuringMotion() {
+        backdropClip.addRect(sourceBounds, Path.Direction.CW)
+        invalidate()
+    }
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -199,6 +283,8 @@ private class SwapPreviewView(
 
         if (target != null) drawFrame(canvas, target, targetBounds, sourceBounds)
         drawFrame(canvas, source, start, targetBounds)
+        drewMainCover = progress == 0f && start == sourceBounds &&
+            width >= sourceBounds.right && height >= sourceBounds.bottom
     }
 
     private fun drawFrame(canvas: Canvas, bitmap: Bitmap, from: RectF, to: RectF) {

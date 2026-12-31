@@ -15,11 +15,18 @@ object VirtualDisplayFlagsCompat {
         listOf(
             "VIRTUAL_DISPLAY_FLAG_TRUSTED" to "TRUSTED",
             "VIRTUAL_DISPLAY_FLAG_OWN_FOCUS" to "OWN_FOCUS",
-            "VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP" to "OWN_DISPLAY_GROUP",
         ).forEach { (fieldName, label) ->
             readFlag(fieldName)?.let { flag ->
                 value = value or flag
                 names += label
+            }
+        }
+        // Sidebar previews follow the primary screen's sleep/wake cycle, including
+        // proximity blanking during calls. Only the interactive app display has its own group.
+        if (supportsTouch) {
+            readFlag("VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP")?.let { flag ->
+                value = value or flag
+                names += "OWN_DISPLAY_GROUP"
             }
         }
 
