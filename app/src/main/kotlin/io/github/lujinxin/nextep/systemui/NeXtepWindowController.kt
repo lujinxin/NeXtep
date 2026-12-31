@@ -945,24 +945,33 @@ class NeXtepWindowController(
                     // place. Handoff needs a buffer after the logical exchange.
                     sourceFrame = sourceSlot.contentFrameSequence
                     targetFrame = targetSlot?.contentFrameSequence ?: 0L
-                    move()
+                    val moved = move()
+                    // The two animation bitmaps are still owned by the overlay here.
+                    // Only compare like-oriented previews of a confirmed main/slot swap.
+                    if (moved && !parkingMain && targetIndex == null && mainTaskId != null &&
+                        targetPreview != null && sourcePreview.width < sourcePreview.height &&
+                        targetPreview.width < targetPreview.height
+                    ) {
+                        sourceSlot.checkExchangeFrame(mainTaskId, sourcePreview, targetPreview)
+                    }
+                    moved
                 },
                 isLiveReady = {
                     val currentStates = slotCoordinator?.slotStates().orEmpty()
                     fun slotReady(index: Int, slot: VirtualDisplaySlot, frame: Long): Boolean =
                         when (currentStates.getOrNull(index)) {
                             is SlotState.Ready -> true
-                            is SlotState.Occupied -> slot.view.textureView.isAvailable && slot.contentFrameSequence > frame
+                            is SlotState.Occupied -> !slot.view.awaitingFrame &&
+                                slot.view.textureView.isAvailable && slot.contentFrameSequence > frame
                             else -> false
                         }
-                    val sourceReady = slotReady(sourceIndex, sourceSlot, sourceFrame)
-                    val targetReady = if (targetIndex != null && targetSlot != null) {
+                    // Do not poll all running tasks once per animation frame while a slot is stalled.
+                    slotReady(sourceIndex, sourceSlot, sourceFrame) && if (targetIndex != null && targetSlot != null) {
                         slotReady(targetIndex, targetSlot, targetFrame)
                     } else if (parkingMain) {
                         returningHomePackage != null &&
                             taskRepository.foregroundTask()?.component?.packageName == returningHomePackage
                     } else mainTaskPresenter.currentTaskId() == incomingTaskId
-                    sourceReady && targetReady
                 },
                 onFinished = {
                     previewSlots.forEach { it.view.endExchangePreview() }

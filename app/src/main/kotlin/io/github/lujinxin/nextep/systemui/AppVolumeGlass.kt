@@ -1,81 +1,84 @@
 package io.github.lujinxin.nextep.systemui
 
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
 import com.qyin.liquidglass.GlassLens
 import com.qyin.liquidglass.GlassMotion
 
-/** A vertical glass volume control using the existing level gesture. */
+/** One continuous action-button lens refracts the wallpaper and the volume level together. */
 internal class AppVolumeGlass(private val view: View) {
     private val density = view.resources.displayMetrics.density
-    private val vessel = GlassLens()
-    private val liquid = GlassLens()
+    private val lens = GlassLens()
+    private val style = workspaceStandardGlass(WORKSPACE_BUTTON_MATERIAL)
     private val motion = GlassMotion(GlassMotion.SLIDER)
-    private val vesselStyle = workspaceStandardGlass(0.8f)
-    private val liquidStyle = workspaceStandardGlass(0.25f)
     private val wallpaper = WorkspaceGlassWallpaper(view)
-    private val outline = Path()
+    private val levelBounds = RectF()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var levelTop = 0f
+    private var radiusY = 0f
+    private var levelSampled = false
+    private var source: GlassLens.Backdrop? = null
+    private val backdrop = GlassLens.Backdrop { canvas ->
+        source?.draw(canvas)
+        drawLevel(canvas)
+        levelSampled = true
+    }
 
     fun setPressed(pressed: Boolean) {
         if (motion.held() == pressed) return
-        if (pressed) motion.begin(liquidStyle.reduced())
-        else motion.end(false, false, liquidStyle)
+        if (pressed) motion.begin(style.reduced())
+        else motion.end(false, false, style)
         view.invalidate()
     }
 
-    fun draw(canvas: Canvas, track: RectF, percent: Int, light: Boolean, enabled: Boolean) {
+    fun draw(canvas: Canvas, track: RectF, percent: Int, foreground: Int, enabled: Boolean) {
         if (track.isEmpty) return
+        val level = percent.coerceIn(0, 100) / 100.0
+        // Only the reflection follows the spring. The liquid and the label show the actual value.
+        if (motion.held()) motion.position.t = level else motion.position.reset(level)
         val now = System.nanoTime()
-        val moving = motion.frame(now, liquidStyle)
-        vessel.frameTime(now)
-        liquid.frameTime(now)
-        val foreground = if (light) Color.rgb(19, 27, 40) else Color.WHITE
-        vesselStyle.foreground = foreground
-        liquidStyle.foreground = foreground
-        vessel.draw(
-            canvas, track.centerX(), track.centerY(), track.width(), track.height(), 1f, 1f,
-            0f, 0f, 0f, 0f, GlassLens.PANEL, vesselStyle, density, wallpaper.source(),
-        )
+        val moving = motion.frame(now, style)
+        val lightY = (1f - 2f * motion.position.x.toFloat()) * motion.pressure
+        // Transpose the slider's cross-axis stretch, keeping the hit range fixed vertically.
+        val scaleX = 1f + (motion.sy - 1f) * 0.4f
+        style.foreground = foreground
+        levelBounds.set(track)
+        levelBounds.inset(track.width() * (1f - scaleX) / 2f, 0f)
+        radiusY = minOf(track.width(), track.height()) / 2f
+        levelTop = track.bottom - track.height() * level.toFloat()
+        paint.color = if (style.darkInk()) 0x40105DA9 else 0x409DDDFF
+        if (!enabled) paint.alpha = 18
 
-        val inset = 1.1f * density
-        val innerWidth = track.width() - 2f * inset
-        val innerHeight = track.height() - 2f * inset
-        if (percent > 0 && innerWidth > 0f && innerHeight > 0f) {
-            val bottom = track.bottom - inset
-            val fillTop = bottom - innerHeight * percent.coerceIn(0, 100) / 100f
-            val radius = minOf(track.width(), track.height()) / 2f
-            outline.reset()
-            outline.addRoundRect(track, radius, radius, Path.Direction.CW)
-            val save = canvas.save()
-            canvas.clipPath(outline)
-            canvas.clipRect(track.left + inset, fillTop, track.right - inset, bottom)
-            val alpha = if (!enabled) 42 else if (light) 128 else 180
-            paint.color = Color.argb(alpha, 255, 255, 255)
-            canvas.drawRoundRect(
-                track.left + inset, track.top + inset, track.right - inset, bottom,
-                innerWidth / 2f, innerWidth / 2f, paint,
-            )
-            // Clip the full-height lens at the liquid level so the meniscus stays horizontal.
-            liquid.draw(
-                canvas, track.centerX(), track.centerY(), innerWidth, innerHeight, 1f, 1f,
-                motion.pressure, 0f, -motion.pressure * 0.35f, 0f,
-                GlassLens.THUMB, liquidStyle, density, null,
-            )
-            canvas.restoreToCount(save)
-        }
+        source = wallpaper.source()
+        levelSampled = false
+        lens.frameTime(now)
+        lens.draw(
+            canvas, track.centerX(), track.centerY(), track.width(), track.height(), scaleX, 1f,
+            motion.pressure, 0f, lightY, motion.pulse, GlassLens.BUTTON, style, density,
+            if (source != null) backdrop else null,
+        )
+        // The lightweight renderer can skip the backdrop even when a wallpaper is available.
+        if (!levelSampled) drawLevel(canvas)
         if (moving) view.postInvalidateOnAnimation()
     }
 
+    private fun drawLevel(canvas: Canvas) {
+        if (levelTop >= levelBounds.bottom) return
+        val save = canvas.save()
+        canvas.clipRect(levelBounds.left, levelTop, levelBounds.right, levelBounds.bottom)
+        canvas.drawRoundRect(levelBounds, levelBounds.width() / 2f, radiusY, paint)
+        canvas.restoreToCount(save)
+    }
+
     fun clear() {
-        motion.end(false, true, liquidStyle)
+        motion.end(false, true, style)
         motion.press.reset(0.0)
+        motion.position.reset(0.0)
+        motion.speed.reset(0.0)
         motion.idle()
-        vessel.release()
-        liquid.release()
+        source = null
+        lens.release()
     }
 }

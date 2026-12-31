@@ -5,6 +5,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.view.DragEvent
@@ -40,6 +42,35 @@ class TaskSwitcherView(
 
     var textureView: TextureView = createTextureView()
         private set
+
+    // Keep the TextureView drawing under the cover so it can latch the new owner's first buffer.
+    private val frameCover = TextView(context).apply {
+        visibility = INVISIBLE
+        gravity = Gravity.CENTER
+        text = "…"
+        setTextColor(Color.WHITE)
+        setBackgroundColor(Color.BLACK)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    internal var awaitingFrame: Boolean
+        get() = frameCover.visibility == VISIBLE
+        set(value) {
+            if (!value && frameCover.background is BitmapDrawable) {
+                frameCover.setBackgroundColor(Color.BLACK)
+                frameCover.text = "…"
+            }
+            frameCover.visibility = if (value) VISIBLE else INVISIBLE
+        }
+
+    internal fun showIncomingFrame(frame: Bitmap) {
+        if (!awaitingFrame || width <= 0 || height <= 0) return
+        // The animator recycles its own full-size bitmap. Keep only a separate
+        // rail-sized frame until the live output is ready, suspended or replaced.
+        val thumbnail = Bitmap.createScaledBitmap(frame, width, height, true)
+        if (thumbnail === frame) return
+        frameCover.background = BitmapDrawable(resources, thumbnail)
+        frameCover.text = null
+    }
 
     private val statusView = TextView(context).apply {
         text = "+"
@@ -81,6 +112,7 @@ class TaskSwitcherView(
         isClickable = true
         setBackgroundColor(Color.TRANSPARENT)
         addView(textureView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(frameCover, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(
             statusView,
             LayoutParams(dp(48), dp(48), Gravity.CENTER),
@@ -189,28 +221,30 @@ class TaskSwitcherView(
         }
     }
 
-    fun replaceTextureView(listener: TextureView.SurfaceTextureListener): TextureView {
+    fun replaceTextureView(
+        listener: TextureView.SurfaceTextureListener,
+        output: SurfaceTexture? = null,
+    ): TextureView {
+        // A new consumer must get its own hardware layer as well as a new queue.
+        // Prepare it before retiring the previous owner so a failed bind is reversible.
+        val replacement = createTextureView()
+        if (output != null) replacement.setSurfaceTexture(output)
+        replacement.surfaceTextureListener = listener
+        addView(replacement, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         backgroundSwipe.cancel()
-        waiting = true
+        if (output == null) waiting = true
         val previous = textureView
         previous.animate().cancel()
         previous.surfaceTextureListener = null
+        textureView = replacement
         removeView(previous)
-
-        return createTextureView().also { replacement ->
-            replacement.surfaceTextureListener = listener
-            textureView = replacement
-            addView(
-                replacement,
-                0,
-                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
-            )
-        }
+        return replacement
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean = currentState is SlotState.Occupied
 
     fun capturePreview(width: Int = textureView.width, height: Int = textureView.height): Bitmap? = runCatching {
+        if (awaitingFrame || waiting) return@runCatching null
         io.github.lujinxin.nextep.monitoring.WorkspaceEnergyDiagnostics.previewCaptures.incrementAndGet()
         // Exchanges request the producer's recorded size. The no-argument
         // TextureView bitmap is only rail-sized and blurs when promoted to main.

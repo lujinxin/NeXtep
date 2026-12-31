@@ -151,11 +151,14 @@ Swipe left from **App** to open **App volume**. The system media volume slider s
 | Control | Behavior |
 |---------|----------|
 | System volume | Drag the slider to adjust media volume. Tap the icon below to mute or restore it. The slider follows media volume changes made with the phone's volume keys. |
-| Adjust app volume | Drag the slider up or down to set the app's volume from 0% to 100%. |
-| Mute / restore | Tap an app icon to mute it or restore its last nonzero volume. |
+| App volume | The unnumbered slider sets the volume for the whole app (0%–100%). The setting follows the app into the background and applies to new players. |
+| Numbered sliders | When an app has several players running at once, adjust each one independently as a percentage of the app volume. |
+| Mute / restore | Tap the icon below a slider to mute the app or an individual player. Tap again to restore that slider's last nonzero level. |
 | Cloned apps | The original app and its system clones have separate volume controls. |
 
-Individual adjustment requires a compatible player. The system media volume limits the output of every app.
+Numbers identify players independently of window position. When a player is released, its individual setting expires. Windows that share a single player share its volume control.
+
+System media volume limits the output of every app. A dash means adjustment is unavailable. An asterisk beside the percentage means at least one player does not support adjustment. A yellow exclamation mark indicates that a change may not have taken full effect. Tap it to retry.
 
 ### Repair notification banners
 

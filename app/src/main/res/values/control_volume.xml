@@ -6,4 +6,9 @@
     <string name="control_volume_app">%1$s volume</string>
     <string name="control_volume_mute">Mute %1$s</string>
     <string name="control_volume_unmute">Unmute %1$s</string>
+    <string name="control_volume_player">%1$s player %2$d</string>
+    <string name="control_volume_relative">%1$s volume relative to app volume</string>
+    <string name="control_volume_unconfirmed">Volume change not confirmed</string>
+    <string name="control_volume_retry">Retry volume adjustment</string>
+    <string name="control_volume_limited">Some players do not support volume adjustment</string>
 </resources>

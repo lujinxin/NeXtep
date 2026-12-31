@@ -27,7 +27,11 @@ import io.github.lujinxin.nextep.workspace.SidebarSide
 import io.github.lujinxin.nextep.workspace.WorkspaceControlMetrics
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.roundToInt
+
+/** Each surface gets its own style so card corners and foreground colors stay local. */
+internal fun workspaceSelectorGlass() = workspaceStandardGlass(0.48f).apply {
+    quality = GlassStyle.Quality.HIGH
+}
 
 /** A glass track behind two independent touch targets. */
 internal class SidebarSelector(
@@ -45,8 +49,8 @@ internal class SidebarSelector(
     private val track = GlassLens()
     private val lens = GlassLens()
     // Keep the Studio optics during motion as well as at rest.
-    private val trackStyle = workspaceStandardGlass(0.48f).apply { quality = GlassStyle.Quality.HIGH }
-    private val lensStyle = workspaceStandardGlass(0.48f).apply { quality = GlassStyle.Quality.HIGH }
+    private val trackStyle = workspaceSelectorGlass()
+    private val lensStyle = workspaceSelectorGlass()
     private val wallpaper = WorkspaceGlassWallpaper(this)
     private val motion = GlassMotion(GlassMotion.TABS)
     private var selectedSide = SidebarSide.LEFT
@@ -290,10 +294,11 @@ internal abstract class WorkspaceIconButton(
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
     }
-    protected var tint = 0xFFF5FBFF.toInt()
+    var tint = 0xFFF5FBFF.toInt()
         set(value) {
             if (field == value) return
             field = value
+            glass?.setForegroundColor(value)
             invalidate()
         }
 
@@ -301,9 +306,15 @@ internal abstract class WorkspaceIconButton(
         isClickable = true
         isFocusable = true
         glass?.let {
-            val insetDp = (WorkspaceControlMetrics.ACTION_HEIGHT_DP - WorkspaceControlMetrics.APP_SEARCH_BUTTON_DIAMETER_DP) / 2f
-            background = InsetDrawable(it, (insetDp * resources.displayMetrics.density).roundToInt())
+            // Keep the same circle-to-target ratio when a short header shrinks the controls.
+            val diameter = WorkspaceControlMetrics.APP_SEARCH_BUTTON_DIAMETER_DP.toFloat()
+            background = InsetDrawable(it, (1f - diameter / WorkspaceControlMetrics.ACTION_HEIGHT_DP) / 2f)
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        glass?.releaseScene()
+        super.onDetachedFromWindow()
     }
 
     override fun getAccessibilityClassName(): CharSequence = Button::class.java.name

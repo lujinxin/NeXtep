@@ -6,4 +6,9 @@
     <string name="control_volume_app">%1$s の音量</string>
     <string name="control_volume_mute">%1$s をミュート</string>
     <string name="control_volume_unmute">%1$s のミュートを解除</string>
+    <string name="control_volume_player">%1$s のプレーヤー %2$d</string>
+    <string name="control_volume_relative">%1$s の音量（アプリ音量に対する割合）</string>
+    <string name="control_volume_unconfirmed">音量設定が反映されたか確認できません</string>
+    <string name="control_volume_retry">音量設定を再適用</string>
+    <string name="control_volume_limited">一部のプレーヤーでは音量を調整できません</string>
 </resources>

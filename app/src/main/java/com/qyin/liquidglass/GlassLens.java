@@ -115,7 +115,9 @@ public final class GlassLens {
     private void shape(float w,float h,float sx,float sy,int kind,GlassStyle style,float density){
         path.reset();
         if(clip!=null){path.set(clip);return;}
-        boolean custom=(kind==PANEL||kind==BUTTON)&&style.corners!=null;
+        // NeXtep extension to Qyin 3.0.1 (original Git blob 75b2be5f6b6b). Keep BASE radius
+        // support on upgrades so the 10dp media card and capsule selector can share a material.
+        boolean custom=(kind==PANEL||kind==BUTTON||kind==BASE)&&style.corners!=null;
         for(int i=0;i<4;i++)corners[i]=custom?style.corners[i]*density:
             (kind==PANEL?24*density:min(w,h)/2);
         float factor=min(1,min(w/max(1,max(corners[0]+corners[1],corners[2]+corners[3])),

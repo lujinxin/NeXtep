@@ -116,7 +116,11 @@ internal class WorkspaceHeaderPager(
         shown.alpha = if (direction == 0) 1f else 0f
         if (direction != 0) {
             shown.animate().alpha(1f).translationY(0f).setDuration(170L)
-                .setInterpolator(DecelerateInterpolator()).start()
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction {
+                    // Refresh the media glass sample after the page reaches its final position.
+                    if (shown === pageViews[Page.MEDIA]) media.invalidateGlassBackdrop()
+                }.start()
         }
         isClickable = selectedPage == Page.GAME
         updateActivePages()

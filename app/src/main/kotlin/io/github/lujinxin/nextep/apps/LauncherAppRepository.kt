@@ -45,9 +45,7 @@ class LauncherAppRepository(private val context: Context) {
         if (!includeProfiles) return entries.values.toList()
         val multiApp = MultiAppAccess.create()
         val clones = multiApp?.createdPackages().orEmpty()
-        val cloneLabels = clones.keys.sorted().mapIndexed { index, userId ->
-            userId to if (clones.size == 1) AppLanguage.string(context, R.string.app_clone) else AppLanguage.string(context, R.string.app_clone_number, index + 1)
-        }.toMap()
+        val cloneLabels = cloneLabels(clones)
         val launcherApps = context.getSystemService(LauncherApps::class.java)
         // Standard profiles are queried independently: one inaccessible profile
         // must not discard the primary catalogue or other clone users.
@@ -103,6 +101,25 @@ class LauncherAppRepository(private val context: Context) {
         Context::class.java.getMethod("createContextAsUser", UserHandle::class.java,
             Int::class.javaPrimitiveType!!).invoke(context, userHandle(userId), 0) as Context
     }.getOrNull()
+
+    /** Validate a hidden ColorOS profile without enumerating launcher activities or loading icons. */
+    internal fun createdClones(userId: Int): Set<String> =
+        MultiAppAccess.create()?.createdPackages()?.get(userId).orEmpty()
+
+    internal fun profileLabel(packageName: String, userId: Int, label: String): String {
+        if (userId == currentUserId) return label
+        val multiApp = MultiAppAccess.create()
+        val clones = multiApp?.createdPackages().orEmpty()
+        val isClone = packageName in clones[userId].orEmpty()
+        return displayLabel(label, userId, isClone,
+            if (isClone) multiApp?.alias(packageName, userId) else null, cloneLabels(clones)[userId])
+    }
+
+    private fun cloneLabels(clones: Map<Int, Set<String>>) =
+        clones.keys.sorted().mapIndexed { index, userId ->
+            userId to if (clones.size == 1) AppLanguage.string(context, R.string.app_clone)
+                else AppLanguage.string(context, R.string.app_clone_number, index + 1)
+        }.toMap()
 
     private fun query(manager: PackageManager): List<ResolveInfo> = manager.queryIntentActivities(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),

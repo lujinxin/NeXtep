@@ -13,6 +13,8 @@ import com.qyin.liquidglass.GlassLens
 import com.qyin.liquidglass.GlassMotion
 import com.qyin.liquidglass.GlassStyle
 
+internal const val WORKSPACE_BUTTON_MATERIAL = 0.2f
+
 /** The studio's “青音标准” restores the defaults and each component's material. */
 internal fun workspaceStandardGlass(material: Float) = GlassStyle().apply {
     this.material = material
@@ -26,7 +28,7 @@ private val transparentGlassAtlas by lazy {
 /** Draws the Qyin lens from the host's existing pressed state and touch hotspot. */
 internal class WorkspaceGlassDrawable(
     private val density: Float,
-    material: Float = 0.2f,
+    material: Float = WORKSPACE_BUTTON_MATERIAL,
     private val kind: Int = GlassLens.BUTTON,
     private val widthPx: Int = -1,
     private val heightPx: Int = -1,

@@ -52,6 +52,8 @@ class SlotTaskCoordinator(
         var migrationRecoveryTask: TaskRepository.TaskSnapshot? = null,
         var migrationRecoveryDeadline: Long = 0L,
         var migrationRecoveryAttempts: Int = 0,
+        var layoutRetryTaskId: Int? = null,
+        var layoutRetryAfter: Long = 0L,
     )
 
     private data class TaskLayout(
@@ -128,7 +130,7 @@ class SlotTaskCoordinator(
     }
 
     private fun hasPendingRecovery(): Boolean = promotedRecoveryTask != null || slotRecords.any {
-        it.pendingComponent != null || it.migrationRecoveryTask != null || it.mismatchSince != 0L
+        it.pendingComponent != null || shouldRecoverMigratedTask(it) || it.mismatchSince != 0L
     } || slots.any { it.isSuspended() }
 
     private fun scheduleReconciliation(delayMs: Long) {
@@ -791,6 +793,28 @@ class SlotTaskCoordinator(
         setState(slotIndex, SlotState.Failed(message), "display failed")
     }
 
+    override fun onStaleOutput(slotIndex: Int, displayId: Int, taskId: Int) {
+        ensureMainThread()
+        if (!active || suspended || slots[slotIndex].displayId() != displayId) return
+        val record = slotRecords[slotIndex]
+        val owner = record.migrationRecoveryTask ?: return
+        if (owner.taskId != taskId || record.retainedTaskId != taskId || !shouldRecoverMigratedTask(record)) return
+        val tasks = taskRepository.queryRunningTasks().getOrNull() ?: return
+        val current = tasks.firstOrNull { it.matchesTask(owner) && it.displayId == displayId } ?: return
+        if (current.vendorWindowed || current.windowingMode != fullscreenWindowingMode()) return
+        // A call activity can still cover the task after reparenting. Reorder
+        // only the verified owner, within its own display, before rebinding.
+        val covered = tasks.any {
+            it.displayId == displayId && it.taskId != taskId && it.visible == true &&
+                !it.vendorWindowed && it.windowingMode == current.windowingMode
+        }
+        if (current.visible == false || covered) {
+            WindowContainerTransactionCompat.raiseSlotTask(current.token ?: return).onFailure {
+                NeXtepLog.warn("slot_coordinator", "Unable to raise exchanged task slot=$slotIndex task=$taskId", it)
+            }
+        }
+    }
+
     override fun onSlotClicked(slotIndex: Int) {
         if (!active || suspended || slotIndex !in slots.indices) return
         contentDrag.cancel()
@@ -1132,11 +1156,11 @@ class SlotTaskCoordinator(
         val occupied = slotRecords[slotIndex].state as? SlotState.Occupied
 
         if (existing?.displayId == targetDisplayId) {
-            slotRecords[slotIndex].retainedTaskId = existing.taskId
             val layoutResult = runCatching { ensureSlotLayout(slotIndex, existing) }
             if (layoutResult.isFailure) {
                 return Result.failure(checkNotNull(layoutResult.exceptionOrNull()))
             }
+            slotRecords[slotIndex].retainedTaskId = existing.taskId
             setState(
                 slotIndex,
                 SlotState.Occupied(targetDisplayId, existing.taskId, existing.component),
@@ -1287,10 +1311,7 @@ class SlotTaskCoordinator(
                     (otherRecord.retainedTaskId == mainTask.taskId ||
                         occupiedTaskId == mainTask.taskId)
                 ) {
-                    otherRecord.retainedTaskId = null
-                    otherRecord.pendingComponent = null
-                    otherRecord.pendingAttempts = 0
-                    otherRecord.originalLayout = null
+                    clearSlotAssignment(index)
                     val displayId = slots[index].displayId()
                     setState(
                         index,
@@ -1389,10 +1410,20 @@ class SlotTaskCoordinator(
         moveTaskToDisplayAndWait(task.taskId, Display.DEFAULT_DISPLAY)
     }
 
+    private fun TaskRepository.TaskSnapshot.matchesTask(other: TaskRepository.TaskSnapshot) =
+        taskId == other.taskId && userId == other.userId && token == other.token
+
     private fun swapWithMain(slotIndex: Int, occupied: SlotState.Occupied) {
-        val slotTask = taskRepository.findTask(occupied.taskId)
+        val before = taskRepository.queryRunningTasks().getOrThrow()
+        val slotTask = before.firstOrNull { it.taskId == occupied.taskId }
             ?: error("Slot task ${occupied.taskId} exited")
-        val mainTask = taskRepository.foregroundTask()
+        check(slots[slotIndex].displayId() == occupied.displayId && slotTask.displayId == occupied.displayId) {
+            "Slot task ${occupied.taskId} changed display before promotion"
+        }
+        check(!slotTask.vendorWindowed && slotTask.windowingMode != WINDOWING_MODE_PINNED) {
+            "Slot task ${occupied.taskId} is in a native floating window"
+        }
+        val mainTask = before.firstOrNull { it.displayId == Display.DEFAULT_DISPLAY }
         val record = slotRecords[slotIndex]
         val slotOriginalLayout = record.originalLayout
             ?: defaultMainLayout(slotTask.resizeMode)
@@ -1402,6 +1433,8 @@ class SlotTaskCoordinator(
 
         var slotMovedToMain = false
         var mainMovedToSlot = false
+        var pairedMoveStarted = false
+        var promotedOnTop = false
         var restoredMainTask: TaskRepository.TaskSnapshot? = null
         var mainOriginalLayout: TaskLayout? = null
         try {
@@ -1410,7 +1443,7 @@ class SlotTaskCoordinator(
                 SystemClock.uptimeMillis() + MIGRATION_RECOVERY_WINDOW_MS
             promotedRecoveryAttempts = 0
             if (mainIsExchangeable) {
-                restoredMainTask = taskRepository.findTask(mainTask.taskId) ?: mainTask
+                restoredMainTask = mainTask
                 mainOriginalLayout = restoredMainTask.toLayout()
                 if (restoredMainTask.resizeMode != TASK_RESIZE_MODE_RESIZEABLE) {
                     ActivityTaskManagerCompat.setTaskResizeable(
@@ -1426,21 +1459,64 @@ class SlotTaskCoordinator(
                     TASK_RESIZE_MODE_RESIZEABLE,
                 ).getOrThrow()
             }
-            promoteSlotTask(slotTask, occupied.displayId, slotOriginalLayout)
-            slotMovedToMain = true
+            // A separate promotion followed by MOVE_TASK_WITH_HOME leaves the slot
+            // empty while the old main app loses focus. Move both roots together
+            // when Shell has supplied the two task-display areas.
+            val slotGeometry = slots[slotIndex].geometry()
+            if (mainIsExchangeable && mainTask.token != null && slotTask.token != null &&
+                slotGeometry != null && !slotOriginalLayout.vendorWindowed &&
+                slotTask.windowingMode == fullscreenWindowingMode() &&
+                slotOriginalLayout.windowingMode == slotTask.windowingMode
+            ) {
+                val attempt = WindowContainerTransactionCompat.exchangeFullscreenTasks(
+                    toSlot = mainTask.token, toMain = slotTask.token, slotDisplayId = occupied.displayId,
+                    slotDensity = slotGeometry.densityDpi, mainDensity = slotOriginalLayout.densityDpi,
+                ) {
+                    prepareDisplayMove(slotTask.taskId, Display.DEFAULT_DISPLAY)
+                    prepareDisplayMove(mainTask.taskId, occupied.displayId)
+                    pairedMoveStarted = true
+                }
+                if (attempt != null) {
+                    // A vendor transaction can throw after applying one or both
+                    // operations. Never repeat a move that has already committed.
+                    val after = taskRepository.queryRunningTasks().getOrThrow()
+                    fun destinationOf(original: TaskRepository.TaskSnapshot): Int? =
+                        after.firstOrNull { it.matchesTask(original) }?.displayId
+                    val incomingDisplay = destinationOf(slotTask)
+                    val outgoingDisplay = destinationOf(mainTask)
+                    slotMovedToMain = incomingDisplay == Display.DEFAULT_DISPLAY
+                    mainMovedToSlot = outgoingDisplay == occupied.displayId
+                    promotedOnTop = after.firstOrNull { it.displayId == Display.DEFAULT_DISPLAY }
+                        ?.matchesTask(slotTask) == true
+                    check((slotMovedToMain || incomingDisplay == occupied.displayId) &&
+                        (mainMovedToSlot || outgoingDisplay == Display.DEFAULT_DISPLAY)) {
+                        "Task identity or display changed during exchange slot=$slotIndex"
+                    }
+                    if (!slotMovedToMain || !mainMovedToSlot) {
+                        NeXtepLog.warn("slot_coordinator", "Completing partial exchange slot=$slotIndex " +
+                            "incoming=$incomingDisplay outgoing=$outgoingDisplay", attempt.exceptionOrNull())
+                    }
+                }
+            }
+            if (!slotMovedToMain) {
+                promoteSlotTask(slotTask, occupied.displayId, slotOriginalLayout)
+                slotMovedToMain = true
+            }
             restoreTaskLayout(slotTask, slotOriginalLayout, restoreResizeMode = false)
-            taskRepository.bringTaskToFront(slotTask.taskId).getOrThrow()
+            if (!promotedOnTop) taskRepository.bringTaskToFront(slotTask.taskId).getOrThrow()
 
             if (mainIsExchangeable) {
                 record.migrationRecoveryTask = mainTask
                 record.migrationRecoveryDeadline =
                     SystemClock.uptimeMillis() + MIGRATION_RECOVERY_WINDOW_MS
                 record.migrationRecoveryAttempts = 0
-                moveTaskToDisplayAndWait(mainTask.taskId, occupied.displayId)
-                mainMovedToSlot = true
+                if (!mainMovedToSlot) {
+                    moveTaskToDisplayAndWait(mainTask.taskId, occupied.displayId)
+                    mainMovedToSlot = true
+                }
                 mainTaskPresenter.restoreForMove(mainTask.taskId).getOrThrow()
                 record.originalLayout = mainOriginalLayout
-                ensureSlotLayout(slotIndex, checkNotNull(restoredMainTask), mainOriginalLayout)
+                ensureSlotLayout(slotIndex, mainTask, mainOriginalLayout, promotedTask = slotTask)
                 record.retainedTaskId = mainTask.taskId
                 setState(
                     slotIndex,
@@ -1465,7 +1541,23 @@ class SlotTaskCoordinator(
             schedulePromotedTaskRecovery()
         } catch (error: Throwable) {
             clearPromotedTaskRecovery()
+            TaskSurfaceCompat.cancelDisplayExchange(slotTask.taskId)
+            if (mainIsExchangeable) TaskSurfaceCompat.cancelDisplayExchange(mainTask.taskId)
             val rollbackErrors = mutableListOf<Throwable>()
+            if (pairedMoveStarted && mainTask != null) {
+                // Even a failed read immediately after apply can leave both tasks
+                // on their destinations. Never roll back by a recycled ID alone.
+                val live = taskRepository.queryRunningTasks().onFailure(rollbackErrors::add).getOrNull()
+                val incoming = live?.firstOrNull { it.matchesTask(slotTask) }
+                val outgoing = live?.firstOrNull { it.matchesTask(mainTask) }
+                slotMovedToMain = incoming?.displayId == Display.DEFAULT_DISPLAY
+                mainMovedToSlot = outgoing?.displayId == occupied.displayId
+                if ((!slotMovedToMain && incoming?.displayId != occupied.displayId) ||
+                    (!mainMovedToSlot && outgoing?.displayId != Display.DEFAULT_DISPLAY)
+                ) {
+                    rollbackErrors.add(IllegalStateException("Exchange owners changed before rollback"))
+                }
+            }
             if (slotMovedToMain) {
                 mainTaskPresenter.restoreForMove(slotTask.taskId)
                     .onFailure(rollbackErrors::add)
@@ -1488,7 +1580,7 @@ class SlotTaskCoordinator(
                     )
                 }.onFailure(rollbackErrors::add)
             }
-            if (mainTask != null && rollbackMainTask != null) {
+            if (mainTask != null && rollbackMainTask != null && rollbackErrors.isEmpty()) {
                 mainTaskPresenter.presentTask(mainTask.taskId, geometryProvider())
                     .onFailure(rollbackErrors::add)
             }
@@ -1612,7 +1704,10 @@ class SlotTaskCoordinator(
     private fun reconcile(reason: String) {
         ensureMainThread()
         if (!active || suspended || transitionInProgress) return
-        val tasks = taskRepository.runningTasks()
+        val tasks = taskRepository.queryRunningTasks().getOrElse {
+            NeXtepLog.warn("slot_state", "Skipping failed task snapshot reason=$reason", it)
+            return
+        }
         val assignedTaskIds = mutableSetOf<Int>()
         var mainReconciled = false
 
@@ -1627,20 +1722,30 @@ class SlotTaskCoordinator(
                 return@forEachIndexed
             }
             val displayTasks = tasks.filter { it.displayId == displayId }
-            val displayTask = displayTasks.firstOrNull()
-            if (displayTasks.size > 1) {
-                NeXtepLog.warn(
-                    "slot_state",
-                    "slot=$index displayId=$displayId stackedTasks=${displayTasks.map { it.taskId }}",
-                )
-            }
-            val retainedTask = slotRecords[index].retainedTaskId
-                ?.let { taskId -> tasks.firstOrNull { it.taskId == taskId } }
             val record = slotRecords[index]
-            val recoveringSameComponent = record.migrationRecoveryTask
-                ?.component?.packageName == displayTask?.component?.packageName &&
-                record.migrationRecoveryTask?.userId == displayTask?.userId &&
+            val retainedTask = record.retainedTaskId?.let { taskId -> tasks.firstOrNull { it.taskId == taskId } }
+            // A call or a secondary activity can leave a hidden task on the display.
+            // Prefer a visible owner, then the known task while visibility settles.
+            val candidates = displayTasks.filter { !it.vendorWindowed && it.windowingMode != WINDOWING_MODE_PINNED }
+            val recovery = record.migrationRecoveryTask
+            val exchanging = recovery?.takeIf {
+                it.taskId == record.retainedTaskId && slot.view.awaitingFrame &&
+                    TaskSurfaceCompat.isDisplayExchanging(it.taskId)
+            }
+            val displayTask = candidates.firstOrNull { exchanging != null && it.matchesTask(exchanging) }
+                ?: candidates.firstOrNull { it.visible == true && it.taskId == record.retainedTaskId }
+                ?: candidates.firstOrNull { it.visible == true }
+                ?: candidates.firstOrNull { it.taskId == record.retainedTaskId }
+                ?: candidates.firstOrNull { it.visible == null }
+            val recoveringSameComponent = recovery != null && displayTask != null &&
+                recovery.component.packageName == displayTask.component.packageName &&
+                recovery.userId == displayTask.userId &&
                 SystemClock.uptimeMillis() <= record.migrationRecoveryDeadline
+            if (recovery != null && (!shouldRecoverMigratedTask(record) ||
+                (displayTask != null && displayTask.taskId != recovery.taskId))
+            ) {
+                record.migrationRecoveryTask = null
+            }
 
             when {
                 displayTask != null && assignedTaskIds.add(displayTask.taskId) -> {
@@ -1651,15 +1756,9 @@ class SlotTaskCoordinator(
                     ) {
                         record.originalLayout = null
                     }
-                    try {
-                        ensureSlotLayout(index, displayTask)
-                    } catch (error: Throwable) {
-                        setState(
-                            index,
-                            SlotState.Failed("layout rejected"),
-                            "$reason: ${error.message}",
-                        )
-                        return@forEachIndexed
+                    runCatching { ensureSlotLayout(index, displayTask, reconciling = true) }.onFailure {
+                        // A live task must stay selectable even if a layout correction is rejected.
+                        NeXtepLog.warn("slot_layout", "Correction failed slot=$index task=${displayTask.taskId}", it)
                     }
                     record.retainedTaskId = displayTask.taskId
                     record.pendingComponent = null
@@ -1675,10 +1774,15 @@ class SlotTaskCoordinator(
                     slotRecords[index].originalLayout = null
                     setState(index, SlotState.Failed("duplicate task"), "$reason: duplicate record")
                 }
-                retainedTask != null && !assignedTaskIds.add(retainedTask.taskId) -> {
-                    slotRecords[index].retainedTaskId = null
-                    slotRecords[index].originalLayout = null
-                    setState(index, SlotState.Failed("duplicate task"), "$reason: retained duplicate")
+                retainedTask != null && retainedTask.displayId == displayId -> {
+                    // Leave a temporary native window under WM ownership, without
+                    // treating its display as an empty destination.
+                    record.mismatchSince = 0L
+                }
+                retainedTask != null && slots.any { it.displayId() == retainedTask.displayId } -> {
+                    // The real destination owns this task even if the old slot is visited first.
+                    clearSlotAssignment(index)
+                    setState(index, SlotState.Ready(displayId), "$reason: task moved to another slot")
                 }
                 retainedTask != null -> {
                     val foregroundTaskId = tasks.firstOrNull {
@@ -1711,7 +1815,6 @@ class SlotTaskCoordinator(
                     val now = SystemClock.uptimeMillis()
                     if (record.mismatchSince == 0L) record.mismatchSince = now
                     if (now - record.mismatchSince >= SLOT_MISMATCH_GRACE_MS) {
-                        assignedTaskIds -= retainedTask.taskId
                         clearSlotAssignment(index)
                         setState(
                             index,
@@ -1720,7 +1823,7 @@ class SlotTaskCoordinator(
                         )
                     }
                 }
-                shouldRecoverMigratedTask(record) -> {
+                displayTasks.isEmpty() && shouldRecoverMigratedTask(record) -> {
                     recoverMigratedTask(index, record)
                 }
                 slotRecords[index].pendingComponent != null &&
@@ -2008,6 +2111,8 @@ class SlotTaskCoordinator(
         slotIndex: Int,
         task: TaskRepository.TaskSnapshot,
         originalLayout: TaskLayout? = null,
+        reconciling: Boolean = false,
+        promotedTask: TaskRepository.TaskSnapshot? = null,
     ) {
         val slotGeometry = slots[slotIndex].geometry()
             ?: error("Slot $slotIndex geometry is unavailable")
@@ -2023,20 +2128,48 @@ class SlotTaskCoordinator(
         }
         // Callers may hold the snapshot from before reparenting. Compare against
         // the destination task, otherwise every exchange forces another relayout.
-        val current = if (task.displayId != slots[slotIndex].displayId()) {
-            taskRepository.findTask(task.taskId) ?: error("Task ${task.taskId} exited")
+        val displayId = checkNotNull(slots[slotIndex].displayId())
+        val current = if (!reconciling) {
+            val tasks = taskRepository.queryRunningTasks().getOrThrow()
+            if (promotedTask != null) {
+                check(tasks.any {
+                    it.matchesTask(promotedTask) && it.displayId == Display.DEFAULT_DISPLAY
+                }) { "Promoted task ${promotedTask.taskId} did not reach main" }
+            }
+            val moved = tasks.firstOrNull { it.matchesTask(task) && it.displayId == displayId }
+                ?: error("Task ${task.taskId} left slot $slotIndex")
+            // Only correct stacking on an explicit move. A later user-opened
+            // activity must be allowed to take over normally.
+            val stacked = tasks.any {
+                it.displayId == displayId && it.taskId != task.taskId &&
+                    !it.vendorWindowed && it.windowingMode == fullscreenMode
+            }
+            if (stacked) {
+                WindowContainerTransactionCompat.raiseSlotTask(checkNotNull(moved.token)).getOrThrow()
+            }
+            moved
         } else task
         val resizeModeMismatch = current.resizeMode != TASK_RESIZE_MODE_RESIZEABLE
         val layoutMismatch = current.bounds != targetBounds ||
             current.densityDpi != slotGeometry.densityDpi ||
             current.windowingMode != fullscreenMode
-        if (resizeModeMismatch) {
+        // Periodic reconciliation runs on SystemUI's main thread. Let the next
+        // snapshot confirm the transaction and back off if the ROM rejects it.
+        val now = SystemClock.uptimeMillis()
+        val deferred = reconciling && record.layoutRetryTaskId == task.taskId && now < record.layoutRetryAfter
+        if (!reconciling || (!layoutMismatch && !resizeModeMismatch)) {
+            record.layoutRetryTaskId = null
+        } else if (!deferred) {
+            record.layoutRetryTaskId = task.taskId
+            record.layoutRetryAfter = now + LAYOUT_RETRY_DELAY_MS
+        }
+        if (resizeModeMismatch && !deferred) {
             ActivityTaskManagerCompat.setTaskResizeable(
                 task.taskId,
                 TASK_RESIZE_MODE_RESIZEABLE,
             ).getOrThrow()
         }
-        if (layoutMismatch) {
+        if (layoutMismatch && !deferred) {
             val token = current.token ?: error("Task ${task.taskId} has no slot layout token")
             WindowContainerTransactionCompat.applyTaskLayout(
                 token = token,
@@ -2046,23 +2179,23 @@ class SlotTaskCoordinator(
                 densityDpi = slotGeometry.densityDpi,
                 windowingMode = fullscreenMode,
             ).getOrThrow()
-            waitForTaskLayout(
-                taskId = task.taskId,
-                bounds = targetBounds,
-                densityDpi = slotGeometry.densityDpi,
-                windowingMode = fullscreenMode,
-            )
+            if (!reconciling) {
+                waitForTaskLayout(
+                    taskId = task.taskId,
+                    bounds = targetBounds,
+                    densityDpi = slotGeometry.densityDpi,
+                    windowingMode = fullscreenMode,
+                )
+            }
             NeXtepLog.info(
                 "slot_layout",
                 "Applied slot=$slotIndex taskId=${task.taskId} bounds=$targetBounds " +
                     "density=${slotGeometry.densityDpi}",
             )
         }
-        slots[slotIndex].displayId()?.let { displayId ->
-            val source = slots[slotIndex].sourceBounds()
-            TaskSurfaceCompat.fitSlotSurface(task.taskId, displayId,
-                Rect(source.left, source.top, source.right, source.bottom)).getOrThrow()
-        }
+        val source = slots[slotIndex].sourceBounds()
+        TaskSurfaceCompat.fitSlotSurface(task.taskId, displayId,
+            Rect(source.left, source.top, source.right, source.bottom)).getOrThrow()
     }
 
     private fun restoreTaskLayout(
@@ -2140,12 +2273,7 @@ class SlotTaskCoordinator(
         .resolveWindowingMode("WINDOWING_MODE_FULLSCREEN")
         ?: WINDOWING_MODE_FULLSCREEN_FALLBACK
 
-    private fun moveTaskToDisplayAndWait(
-        taskId: Int,
-        displayId: Int,
-        allowTaskExit: Boolean = false,
-        move: () -> Result<Unit> = { ActivityTaskManagerCompat.moveTaskToDisplay(taskId, displayId) },
-    ) {
+    private fun prepareDisplayMove(taskId: Int, displayId: Int) {
         TaskSurfaceCompat.markDisplayExchange(taskId, displayId)
         if (displayId == Display.DEFAULT_DISPLAY) {
             TaskSurfaceCompat.preparePromotion(taskId, geometryProvider()).onFailure {
@@ -2154,6 +2282,15 @@ class SlotTaskCoordinator(
         } else {
             TaskSurfaceCompat.cancelPreparedPromotion(taskId)
         }
+    }
+
+    private fun moveTaskToDisplayAndWait(
+        taskId: Int,
+        displayId: Int,
+        allowTaskExit: Boolean = false,
+        move: () -> Result<Unit> = { ActivityTaskManagerCompat.moveTaskToDisplay(taskId, displayId) },
+    ) {
+        prepareDisplayMove(taskId, displayId)
         try {
             move().getOrThrow()
         } catch (error: Throwable) {
@@ -2220,7 +2357,7 @@ class SlotTaskCoordinator(
         val previous = slotRecords[index].state
         slotRecords[index].state = state
         if (state !is SlotState.Occupied) slotRecords[index].mismatchSince = 0L
-        slots[index].view.showState(state)
+        slots[index].showState(state)
         if (state is SlotState.Occupied && (previous as? SlotState.Occupied)?.taskId != state.taskId) {
             // Only a confirmed slot owner supersedes a main-window preview. A tap,
             // a cancelled drag or a failed move must leave the old handoff intact.
@@ -2251,6 +2388,7 @@ class SlotTaskCoordinator(
         const val MAIN_LAUNCH_POLL_MS = 200L
         const val MAX_MAIN_LAUNCH_POLLS = 3
         const val FULL_RECONCILE_INTERVAL_MS = 1_000L
+        const val LAYOUT_RETRY_DELAY_MS = 5_000L
         const val TASK_CHANGE_COALESCE_MS = 80L
         const val MAX_PENDING_POLLS = 4
         const val TASK_RESIZE_MODE_RESIZEABLE = 2

@@ -1,32 +1,30 @@
 package io.github.lujinxin.nextep.systemui
 
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Drawable
-import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
-import android.media.VolumeShaper
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.os.UserHandle
-import io.github.lujinxin.nextep.R
-import io.github.lujinxin.nextep.apps.LauncherAppRepository
-import io.github.lujinxin.nextep.config.AppLanguage
+import android.os.SystemClock
 import io.github.lujinxin.nextep.logging.NeXtepLog
+import io.github.lujinxin.nextep.systemui.AppVolumePlayback.Id
+import io.github.lujinxin.nextep.systemui.AppVolumePlayback.Player
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** Uses SystemUI's privileged playback configurations, including the full UID of each player. */
-@SuppressLint("BlockedPrivateApi")
+/** All mixer state and Android playback calls are serialized on the volume worker. */
 internal class AppVolumeController private constructor(private val context: Context) {
-    data class Key(val uid: Int, val packageName: String)
-    data class Entry(val key: Key, val label: String, val icon: Drawable, val volume: Int,
-        val controllable: Boolean)
+    data class Key(val uid: Int, val packageName: String, val playerId: Int? = null)
+    data class Entry(
+        val key: Key, val label: String, val icon: Drawable?, val volume: Int,
+        val controllable: Boolean, val playerNumber: Int? = null, val warning: Boolean = false,
+        val limited: Boolean = false,
+    )
     data class SystemVolume(val min: Int, val max: Int, val index: Int, val adjustable: Boolean) {
         private val range get() = (max - min).coerceAtLeast(1)
         val muted: Boolean get() = index <= min
@@ -37,50 +35,34 @@ internal class AppVolumeController private constructor(private val context: Cont
 
     data class Snapshot(val available: Boolean, val entries: List<Entry>, val systemVolume: SystemVolume?)
 
-    private data class App(val key: Key, val label: String, val icon: Drawable)
-    private data class PlayerKey(val uid: Int, val id: Int)
-    private data class Player(val key: PlayerKey, val proxy: Any?, val started: Boolean,
-        val media: Boolean, val supportsGain: Boolean)
-    private data class Group(val app: App, val players: List<Player>)
+    private data class Group(val app: Key, val players: List<Player>)
 
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val apps = LauncherAppRepository(context)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Handler(HandlerThread("NeXtep-AppVolume").apply { start() }.looper)
     private val listeners = mutableSetOf<(Snapshot) -> Unit>()
-    private val metadata = mutableMapOf<Int, App>()
-    private val volumes = mutableMapOf<Key, Int>()
-    private val beforeMute = mutableMapOf<Key, Int>()
-    private val adjustmentStarts = mutableMapOf<Key, Int>()
+    private val playback = AppVolumePlayback(context)
+    private val delivery = AppVolumeDelivery(playback)
+    private val levels = AppVolumeLevels(context)
+    private val apps = AppVolumeApps(context, worker, ::publish)
+    private val numbers = mutableMapOf<Id, Int>()
+    private var groups = emptyMap<Int, Group>()
     private var systemAdjustmentStart: Int? = null
     private var systemBeforeMute: Int? = null
-    private val applied = mutableMapOf<PlayerKey, Int>()
-    private var startedPlayers = emptySet<PlayerKey>()
-    private var groups = emptyMap<Key, Group>()
     private var registered = false
+    private var registerAfter = 0L
     private var volumeReceiverRegistered = false
     private var playbackAvailable = false
-    private var readFailureLogged = false
+    private var readFailures = 0
+    private var unresolved = false
+    private var nextRefresh = Long.MAX_VALUE
+    @Volatile private var lastTaskCheck = 0L
     @Volatile private var publishVersion = 0L
-    private val failedPlayers = mutableSetOf<PlayerKey>()
-
-    private val clientUid by lazy { AudioPlaybackConfiguration::class.java.getMethod("getClientUid") }
-    private val playerId by lazy { AudioPlaybackConfiguration::class.java.getMethod("getPlayerInterfaceId") }
-    private val playerState by lazy { AudioPlaybackConfiguration::class.java.getMethod("getPlayerState") }
-    private val playerType by lazy { AudioPlaybackConfiguration::class.java.getMethod("getPlayerType") }
-    private val playerProxy by lazy { AudioPlaybackConfiguration::class.java.getMethod("getPlayerProxy") }
-    private val startedState by lazy { AudioPlaybackConfiguration::class.java.getField("PLAYER_STATE_STARTED").getInt(null) }
-    private val shaperTypes by lazy {
-        listOf("PLAYER_TYPE_JAM_AUDIOTRACK", "PLAYER_TYPE_JAM_MEDIAPLAYER",
-            "PLAYER_TYPE_SLES_AUDIOPLAYER_BUFFERQUEUE", "PLAYER_TYPE_SLES_AUDIOPLAYER_URI_FD")
-            .mapNotNull { name -> runCatching { AudioPlaybackConfiguration::class.java.getField(name).getInt(null) }.getOrNull() }
-            .toSet()
-    }
-    private val playerGain by lazy { PlayerGain() }
+    @Volatile private var watchingLevels = false
 
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-            refresh(configs)
+            if (monitoring()) refresh(playback.inactive(configs))
         }
     }
     private val volumeReceiver = object : BroadcastReceiver() {
@@ -88,11 +70,34 @@ internal class AppVolumeController private constructor(private val context: Cont
             if (intent.getIntExtra(VOLUME_STREAM_EXTRA, -1) == AudioManager.STREAM_MUSIC) publish()
         }
     }
-    private val refreshTimer = object : Runnable {
-        override fun run() {
-            if (!needsRefreshTimer()) return
-            refresh()
-            if (needsRefreshTimer()) worker.postDelayed(this, REFRESH_MS)
+    private val removalReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_PACKAGE_FULLY_REMOVED) return
+            val uid = intent.getIntExtra(Intent.EXTRA_UID, -1)
+            val name = intent.data?.schemeSpecificPart ?: return
+            if (uid < 0 || levels.preferredPackage(uid) != name) return
+            levels.forgetApp(uid, name)
+            if (monitoring()) refresh() else schedule()
+        }
+    }
+    private val timer = Runnable {
+        nextRefresh = Long.MAX_VALUE
+        if (monitoring()) refresh()
+    }
+    private val taskCheck = Runnable {
+        lastTaskCheck = SystemClock.uptimeMillis()
+        if (watchingLevels) refresh(reassert = true)
+    }
+
+    init {
+        worker.post {
+            // Process-wide, like the mixer itself. A package update keeps its settings.
+            runCatching {
+                val filter = IntentFilter(Intent.ACTION_PACKAGE_FULLY_REMOVED).apply { addDataScheme("package") }
+                context.registerReceiver(removalReceiver, filter, null, worker, Context.RECEIVER_NOT_EXPORTED)
+            }.onFailure { NeXtepLog.warn("app_volume", "Package removal listener unavailable", it) }
+            levels.restore()
+            if (levels.configured) refresh()
         }
     }
 
@@ -107,17 +112,7 @@ internal class AppVolumeController private constructor(private val context: Cont
                 }.onFailure { NeXtepLog.warn("app_volume", "System volume receiver unavailable", it) }
                     .getOrDefault(false)
             }
-            if (!registered) {
-                registered = runCatching {
-                    checkNotNull(audio).registerAudioPlaybackCallback(playbackCallback, worker)
-                    true
-                }.getOrElse {
-                    NeXtepLog.warn("app_volume", "Playback callback unavailable", it)
-                    false
-                }
-            }
-            worker.removeCallbacks(refreshTimer)
-            refreshTimer.run()
+            refresh(reassert = true)
         }
     }
 
@@ -125,18 +120,64 @@ internal class AppVolumeController private constructor(private val context: Cont
         worker.post {
             listeners.remove(listener)
             if (listeners.isEmpty()) {
+                ++publishVersion
                 if (volumeReceiverRegistered) {
-                    context.unregisterReceiver(volumeReceiver)
+                    runCatching { context.unregisterReceiver(volumeReceiver) }
                     volumeReceiverRegistered = false
                 }
-                stopIdleCallback()
-                if (!needsRefreshTimer()) worker.removeCallbacks(refreshTimer)
+                schedule()
             }
         }
     }
 
+    private fun monitoring() = listeners.isNotEmpty() || levels.configured || delivery.active
+
+    private fun registerPlayback() {
+        if (registered || SystemClock.uptimeMillis() < registerAfter) return
+        runCatching {
+            checkNotNull(audio).registerAudioPlaybackCallback(playbackCallback, worker)
+            registered = true
+        }.onFailure {
+            registerAfter = SystemClock.uptimeMillis() + 30_000L
+            NeXtepLog.warn("app_volume", "Playback callback unavailable", it)
+        }
+    }
+
+    /** One timer for UI updates, short retries and sparse checks when the panel is closed. */
+    private fun schedule() {
+        watchingLevels = levels.configured || delivery.active
+        if (!monitoring()) {
+            worker.removeCallbacks(timer)
+            worker.removeCallbacks(taskCheck)
+            nextRefresh = Long.MAX_VALUE
+            if (registered) {
+                runCatching { checkNotNull(audio).unregisterAudioPlaybackCallback(playbackCallback) }
+                    .onSuccess { registered = false }
+                    .onFailure { NeXtepLog.warn("app_volume", "Unable to unregister playback callback", it) }
+            }
+            groups = emptyMap()
+            numbers.clear()
+            apps.retain(emptySet())
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val interval = when {
+            readFailures in 1..3 -> 200L * readFailures
+            listeners.isNotEmpty() || !registered -> 1_500L
+            unresolved || readFailures > 0 || delivery.active -> 6_000L
+            else -> 30_000L
+        }
+        // If the last scan failed, an overdue delivery must not create a zero-delay loop.
+        val due = if (readFailures > 0) now + interval
+            else minOf(now + interval, delivery.nextCheck)
+        if (due >= nextRefresh) return
+        worker.removeCallbacks(timer)
+        nextRefresh = maxOf(now + 50L, due)
+        worker.postAtTime(timer, nextRefresh)
+    }
+
     fun refreshNow() {
-        worker.post { refresh() }
+        worker.post { if (monitoring()) refresh() }
     }
 
     fun setVolume(key: Key, percent: Int) {
@@ -204,197 +245,135 @@ internal class AppVolumeController private constructor(private val context: Cont
     }
 
     fun beginAdjustment(key: Key) {
-        worker.post {
-            val volume = volumes[key] ?: 100
-            adjustmentStarts[key] = if (volume > 0) volume else beforeMute[key] ?: 100
-        }
+        worker.post { if (target(key) != null) levels.begin(key) }
     }
 
     fun endAdjustment(key: Key) {
-        worker.post { adjustmentStarts.remove(key) }
+        worker.post { levels.end(key) }
     }
 
     fun toggleMute(key: Key) {
-        worker.post {
-            val volume = volumes[key] ?: 100
-            adjustmentStarts.remove(key)
-            changeVolume(key, if (volume > 0) 0 else beforeMute[key] ?: 100)
-        }
+        worker.post { changeVolume(key, null) }
     }
 
-    private fun changeVolume(key: Key, percent: Int) {
-        val previous = volumes[key] ?: 100
-        if (percent == previous) return
-        // A player can disappear while the app switches media. Keep the user's
-        // requested gain by app identity and apply it to the replacement player.
-        if (percent == 0 && previous > 0) beforeMute[key] = adjustmentStarts[key] ?: previous
-        if (percent == 100) volumes.remove(key) else volumes[key] = percent
-        groups[key]?.players?.forEach { applyVolume(it, percent) }
-        publish()
+    private fun target(key: Key): Group? {
+        val group = groups[key.uid] ?: return null
+        if (group.app.packageName != key.packageName) return null
+        // The card may still be under the finger during a track switch.
+        return group.takeIf { key.playerId == null || it.players.any { p -> p.key.id == key.playerId } }
     }
 
-    private fun refresh(configurations: List<AudioPlaybackConfiguration>? = null) {
-        val result = runCatching {
-            check(context.checkSelfPermission("android.permission.MODIFY_AUDIO_ROUTING") ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED) { "Audio playback identity unavailable" }
-            // A callback can be queued before a newer synchronous read. Use the
-            // current list for player ownership and the event only for lifecycle hints.
-            val configs = checkNotNull(audio).activePlaybackConfigurations
-            val allPlayers = configs.mapNotNull { config ->
-                val uid = clientUid.invoke(config) as Int
-                if (uid < 0 || uid % USER_RANGE < FIRST_APP_ID) return@mapNotNull null
-                val id = playerId.invoke(config) as Int
-                if (id < 0) return@mapNotNull null
-                // isActive() also excludes muted players on newer Android versions.
-                val started = playerState.invoke(config) == startedState
-                val media = config.audioAttributes.usage in MEDIA_USAGES
-                val supportsGain = (playerType.invoke(config) as Int) in shaperTypes
-                Player(PlayerKey(uid, id), playerProxy.invoke(config), started, media, supportsGain)
+    private fun changeVolume(key: Key, percent: Int?) {
+        val group = target(key)
+        // Finish an app gesture through a gap between tracks. Never redirect
+        // a numbered card's gesture to its replacement.
+        if (group == null && (key.playerId != null || listeners.isEmpty() ||
+                (percent != null && !levels.adjusting(key)))) return
+        val retry = percent == levels.percent(key)
+        if (percent == null) levels.toggle(key) else levels.set(key, percent)
+        if (group != null) {
+            for (player in group.players) {
+                if (key.playerId != null && key.playerId != player.key.id) continue
+                delivery.update(player, levels.gain(group.app, player.key), restart = retry)
             }
-            val live = allPlayers.mapTo(mutableSetOf()) { it.key }
-            applied.keys.retainAll(live)
-            failedPlayers.retainAll(live)
-            // If an existing player changes to a non-media usage, release our gain.
-            allPlayers.filter { !it.media && it.key in applied }.forEach { applyVolume(it, 100) }
-            val players = allPlayers.filter { it.media }
-            val currentlyStarted = players.filter { it.started }.mapTo(mutableSetOf()) { it.key }
-            val observedInactive = configurations.orEmpty().mapNotNull { config ->
-                if (playerState.invoke(config) == startedState) null else
-                    PlayerKey(clientUid.invoke(config) as Int, playerId.invoke(config) as Int)
-            }.toSet()
-            val resumed = (currentlyStarted - startedPlayers) + currentlyStarted.intersect(observedInactive)
-            startedPlayers = currentlyStarted
-            val byUid = players.groupBy { it.key.uid }
-            metadata.keys.retainAll(byUid.keys)
-            val configuredUids = volumes.keys.mapTo(mutableSetOf()) { it.uid }
-            groups = byUid.mapNotNull { (uid, group) ->
-                // Prepare idle/paused players of an already configured app as soon
-                // as Android registers them, before a new video starts playing.
-                if (group.none { it.started } && uid !in configuredUids && uid !in metadata)
-                    return@mapNotNull null
-                val app = metadata[uid] ?: resolveApp(uid)?.also { metadata[uid] = it }
-                app?.let { it.key to Group(it, group) }
-            }.toMap()
-            // The dedicated shaper survives native volume updates. Restore it on
-            // new players and playback restarts, without writing the system multiplier.
-            groups.values.forEach { group ->
-                val percent = volumes[group.app.key] ?: 100
-                group.players.forEach { player ->
-                    val old = applied[player.key]
-                    if ((percent == 100 && old != null) || (percent != 100 && (old != percent || player.key in resumed))) {
-                        applyVolume(player, percent)
+        }
+        publish()
+        schedule()
+    }
+
+    private fun refresh(inactive: Set<Id> = emptySet(), reassert: Boolean = false) {
+        registerPlayback()
+        val result = runCatching {
+            // Never retire a player based on a queued callback or an unsuccessful read.
+            val all = playback.read()
+            val live = all.mapTo(mutableSetOf()) { it.key }
+            delivery.retain(live)
+            val media = all.filter { it.media }
+            val ids = media.mapTo(mutableSetOf()) { it.key }
+            levels.retainPlayers(ids)
+            numbers.keys.retainAll(ids)
+            for (player in all) {
+                if (!player.media) delivery.update(player, AppVolumeDelivery.UNITY)
+            }
+
+            val next = linkedMapOf<Int, Group>()
+            unresolved = false
+            val byUid = media.groupBy { it.key.uid }
+            // Keep existing cards in place, appending only newly seen UIDs.
+            for (uid in groups.keys + byUid.keys) {
+                val players = byUid[uid] ?: continue
+                val previous = groups[uid]
+                val preferred = levels.preferredPackage(uid)
+                // A live player whose owner was already checked retains that identity.
+                // A wholly new set of players must pass the package check before restore.
+                val retained = previous?.takeIf { old -> old.players.any { it.key in ids } }
+                if (preferred == null && (listeners.isEmpty() || players.none { it.started })) {
+                    // A previous terminate can still be pending, even after a change of usage.
+                    for (player in players) delivery.update(player, AppVolumeDelivery.UNITY)
+                    continue
+                }
+                val app = retained?.app ?: apps.identify(uid, preferred)
+                if (app == null) {
+                    unresolved = true
+                    delivery.defer(players)
+                    continue
+                }
+                next[uid] = Group(app, players)
+                for (player in players) {
+                    val last = retained?.players?.firstOrNull { it.key == player.key }
+                    val restart = player.started && (last == null || !last.started ||
+                        player.key in inactive || player.sessionId != last.sessionId ||
+                        (last.proxy == null && player.proxy != null) || reassert || readFailures > 0)
+                    if (restart && preferred != null && !reassert) {
+                        NeXtepLog.debug("app_volume", "Player started uid=$uid player=${player.key.id} session=${player.sessionId}")
                     }
+                    delivery.update(player, levels.gain(app, player.key), restart)
                 }
             }
+            groups = next
+            apps.retain(next.keys)
         }
         if (result.isFailure) {
-            groups = emptyMap()
-            if (!readFailureLogged) {
-                readFailureLogged = true
-                NeXtepLog.warn("app_volume", "Unable to read privileged playback configurations", result.exceptionOrNull())
+            if (readFailures++ == 0) {
+                NeXtepLog.warn("app_volume", "Unable to read playback configurations", result.exceptionOrNull())
             }
-        } else readFailureLogged = false
+        } else readFailures = 0
         playbackAvailable = result.isSuccess
         publish()
-        stopIdleCallback()
+        schedule()
     }
 
-    private fun needsRefreshTimer() = listeners.isNotEmpty() ||
-        (!registered && (volumes.isNotEmpty() || applied.isNotEmpty()))
+    private fun entries(): List<Entry> = buildList {
+        for ((uid, group) in groups) {
+            val active = group.players.filter { it.started }
+            if (active.isEmpty()) continue
+            val app = group.app
+            val info = apps.info(app)
+            val volume = levels.percent(app)
+            val supported = active.count { it.supportsGain }
+            add(Entry(app, info.label, info.icon, volume, supported > 0 || volume != 100,
+                warning = active.any { delivery.warning(it) }, limited = supported < active.size))
 
-    private fun stopIdleCallback() {
-        if (!registered || listeners.isNotEmpty() || volumes.isNotEmpty() || applied.isNotEmpty()) return
-        runCatching { checkNotNull(audio).unregisterAudioPlaybackCallback(playbackCallback) }
-            .onSuccess { registered = false }
-            .onFailure { NeXtepLog.warn("app_volume", "Unable to unregister playback callback", it) }
-    }
-
-    private fun applyVolume(player: Player, percent: Int) {
-        val proxy = player.proxy ?: return
-        if (!player.supportsGain) return
-        val previous = applied[player.key]
-        if (percent == 100 && previous == null) return
-        runCatching {
-            playerGain.apply(proxy, percent, previous != null)
-            if (percent == 100) applied.remove(player.key) else applied[player.key] = percent
-            failedPlayers.remove(player.key)
-            if (percent == 0 || percent == 100 || previous == null) {
-                NeXtepLog.debug("app_volume", "Applied mixer gain uid=${player.key.uid} id=${player.key.id} percent=$percent")
+            // Keep the remaining numbered slider reachable if it still attenuates the app.
+            if (active.size == 1 && levels.percent(app.copy(playerId = active.first().key.id)) == 100) continue
+            val used = numbers.filterKeys { it.uid == uid }.values.toMutableSet()
+            for (player in active.sortedBy { it.key.id }) {
+                numbers.getOrPut(player.key) {
+                    (1..(used.size + 1)).first { it !in used }.also { used.add(it) }
+                }
             }
-        }.onFailure {
-            if (failedPlayers.add(player.key)) {
-                NeXtepLog.warn("app_volume", "Player gain unavailable uid=${player.key.uid} id=${player.key.id}", it)
+            for (player in active.sortedBy { numbers[it.key] }) {
+                val key = app.copy(playerId = player.key.id)
+                val percent = levels.percent(key)
+                add(Entry(key, info.label, info.icon, percent, player.supportsGain || percent != 100,
+                    numbers[player.key], delivery.warning(player), limited = !player.supportsGain))
             }
-        }
-    }
-
-    /** A separate constant VolumeShaper multiplies the OS and application's own volume. */
-    private class PlayerGain {
-        private val apply = Class.forName("android.media.PlayerProxy").getMethod("applyVolumeShaper",
-            VolumeShaper.Configuration::class.java, VolumeShaper.Operation::class.java)
-        private val setId = VolumeShaper.Configuration.Builder::class.java.getMethod("setId", Int::class.javaPrimitiveType!!)
-        private val operationBuilder = Class.forName("android.media.VolumeShaper\$Operation\$Builder")
-        private val replaceOperation = operationBuilder.getConstructor(VolumeShaper.Operation::class.java)
-            .newInstance(VolumeShaper.Operation.PLAY).let { builder ->
-                operationBuilder.getMethod("replace", Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!)
-                    .invoke(builder, SHAPER_ID, false)
-                operationBuilder.getMethod("build").invoke(builder) as VolumeShaper.Operation
-            }
-        private val terminateOperation = operationBuilder.getConstructor().newInstance().let { builder ->
-            operationBuilder.getMethod("terminate").invoke(builder)
-            operationBuilder.getMethod("build").invoke(builder) as VolumeShaper.Operation
-        }
-        private val terminateConfiguration = VolumeShaper.Configuration::class.java
-            .getDeclaredConstructor(Int::class.javaPrimitiveType!!).apply { isAccessible = true }.newInstance(SHAPER_ID)
-
-        fun apply(proxy: Any, percent: Int, replace: Boolean) {
-            if (percent == 100) {
-                apply.invoke(proxy, terminateConfiguration, terminateOperation)
-                return
-            }
-            val gain = percent / 100f
-            val builder = VolumeShaper.Configuration.Builder()
-                .setCurve(floatArrayOf(0f, 1f), floatArrayOf(gain, gain))
-                .setDuration(1L)
-            setId.invoke(builder, SHAPER_ID)
-            apply.invoke(proxy, builder.build(), if (replace) replaceOperation else VolumeShaper.Operation.PLAY)
-        }
-
-        private companion object {
-            // Android reserves IDs below 16 for system shapers. IDs 1–4 are
-            // used for native ducking/fading/muting; app shapers start at 16.
-            const val SHAPER_ID = 15
         }
     }
-
-    private fun resolveApp(uid: Int): App? = runCatching {
-        val userId = uid / USER_RANGE
-        val manager = apps.contextForUser(userId)?.packageManager ?: context.packageManager
-        val names = manager.getPackagesForUid(uid).orEmpty().toSet()
-        // ColorOS clone users can be absent from ordinary package queries. Reuse
-        // the existing catalogue's validated user, alias and badged icon in that case.
-        if (userId != apps.currentUserId) {
-            val candidates = names.ifEmpty { context.packageManager.getPackagesForUid(uid % USER_RANGE).orEmpty().toSet() }
-            val clone = apps.load().firstOrNull { it.userId == userId && it.component.packageName in candidates }
-            if (clone != null) return@runCatching App(Key(uid, clone.component.packageName), clone.label, clone.icon)
-        }
-        val packageName = names.firstOrNull() ?: return@runCatching null
-        val info = manager.getApplicationInfo(packageName, 0)
-        val label = info.loadLabel(manager).toString()
-        val icon = info.loadUnbadgedIcon(manager)
-        val badged = runCatching { manager.getUserBadgedIcon(icon, UserHandle.getUserHandleForUid(uid)) }
-            .getOrDefault(icon)
-        App(Key(uid, packageName), if (userId == apps.currentUserId) label else
-            AppLanguage.string(context, R.string.app_user_label, label, userId), badged)
-    }.getOrNull()
 
     private fun publish() {
         if (listeners.isEmpty()) return
-        val entries = groups.values.filter { group -> group.players.any { it.started } }.map { group ->
-            val app = group.app
-            Entry(app.key, app.label, app.icon, volumes[app.key] ?: 100,
-                group.players.any { it.started && it.supportsGain && it.proxy != null && it.key !in failedPlayers })
-        }.sortedWith(compareBy<Entry> { it.label }.thenBy { it.key.uid })
+        val entries = if (playbackAvailable) entries() else emptyList()
         val systemVolume = runCatching { audio?.let(::readSystemVolume) }.getOrNull()
         val snapshot = Snapshot(playbackAvailable, entries, systemVolume)
         val version = ++publishVersion
@@ -402,16 +381,20 @@ internal class AppVolumeController private constructor(private val context: Cont
     }
 
     companion object {
-        private const val USER_RANGE = 100_000
-        private const val FIRST_APP_ID = 10_000
-        private const val REFRESH_MS = 1_500L
         private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
         private const val VOLUME_STREAM_EXTRA = "android.media.EXTRA_VOLUME_STREAM_TYPE"
-        private val MEDIA_USAGES = setOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN)
-        private var instance: AppVolumeController? = null
+        @Volatile private var instance: AppVolumeController? = null
 
         @Synchronized
         fun get(context: Context): AppVolumeController = instance ?: AppVolumeController(
             context.applicationContext ?: context).also { instance = it }
+
+        /** Wake only an existing mixer. Task notifications can arrive every animation frame. */
+        fun onTasksChanged() {
+            val mixer = instance ?: return
+            if (!mixer.watchingLevels || mixer.worker.hasCallbacks(mixer.taskCheck)) return
+            mixer.worker.postAtTime(mixer.taskCheck,
+                maxOf(SystemClock.uptimeMillis() + 80L, mixer.lastTaskCheck + 750L))
+        }
     }
 }

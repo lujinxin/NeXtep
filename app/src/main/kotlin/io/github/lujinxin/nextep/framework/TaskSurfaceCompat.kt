@@ -61,6 +61,7 @@ object TaskSurfaceCompat {
     private const val ORGANIZER_PROVIDER_FIELD = "provideShellTaskOrganizerProvider"
     private const val TASKS_FIELD = "mTasks"
     private const val LOCK_FIELD = "mLock"
+    private const val REAPPLY_WINDOW_MS = 2_000L
 
     @Volatile
     private var hostClassLoader: ClassLoader? = null
@@ -110,8 +111,7 @@ object TaskSurfaceCompat {
         var lastAppliedAt = 0L
     }
     private val slotSurfaces = ConcurrentHashMap<Int, SlotSurface>()
-    private val displayExchanges = ConcurrentHashMap<Int, Long>()
-    private val exchangeDisplays = ConcurrentHashMap<Int, Int>()
+    private val displayExchanges = DisplayExchangeTracker(REAPPLY_WINDOW_MS)
     private val observedStates = ConcurrentHashMap<Int, TaskInfoCompat.WindowState>()
     private data class ObservedLeash(val surface: Any, val organizerToken: Any?)
     private val observedLeashes = ConcurrentHashMap<Int, ObservedLeash>()
@@ -175,25 +175,23 @@ object TaskSurfaceCompat {
      * must clear its matrix and position as well as its physical-display crop. */
     fun fitSlotSurface(taskId: Int, displayId: Int, crop: Rect): Result<Unit> = runCatching {
         require(displayId != Display.DEFAULT_DISPLAY)
-        // Do not overwrite the outgoing display-0 snapshot before Shell's
-        // reparent. WM owns the move/finish; steady slot fitting runs afterwards.
-        if (isDisplayExchanging(taskId)) return@runCatching
+        // The main presenter can no longer reset its leash once it has left
+        // display 0. Reset it here, before the slot reveals the first live frame.
         val observed = observedStates[taskId]
         val cached = slotSurfaces[taskId]?.takeIf {
-            it.displayId == displayId && it.crop == crop && observed?.displayId == displayId &&
+            it.displayId == displayId && it.crop == crop && observed != null &&
+                canFitDisplay(taskId, observed, displayId) &&
                 observedLeash(taskId) === it.leash && isValid(it.leash)
         }
         val slot = cached ?: run {
             val state = findLiveTaskState(taskId) ?: return@runCatching
-            if (state.displayId != displayId || state.vendorWindowed ||
-                state.windowingMode != WINDOWING_MODE_FULLSCREEN
-            ) return@runCatching
+            if (!canFitDisplay(taskId, state, displayId)) return@runCatching
             val leash = findTaskLeash(taskId, requireMainDisplay = false) ?: return@runCatching
             if (!isValid(leash)) return@runCatching
             SlotSurface(displayId, leash, Rect(crop)).also { slotSurfaces[taskId] = it }
         }
         val now = SystemClock.uptimeMillis()
-        if (now - slot.lastAppliedAt < STEADY_REAPPLY_INTERVAL_MS) return@runCatching
+        if (slot.lastAppliedAt != 0L && now - slot.lastAppliedAt < STEADY_REAPPLY_INTERVAL_MS) return@runCatching
         val loader = checkNotNull(hostClassLoader)
         val transaction = loader.loadClass("android.view.SurfaceControl\$Transaction")
             .getDeclaredConstructor().newInstance()
@@ -232,28 +230,20 @@ object TaskSurfaceCompat {
     fun hasPreparedPromotion(taskId: Int): Boolean = preparedPresentations.containsKey(taskId)
 
     fun markDisplayExchange(taskId: Int, destinationDisplayId: Int) {
-        val now = SystemClock.uptimeMillis()
-        displayExchanges.entries.removeIf {
-            if (it.value >= now) false else {
-                exchangeDisplays.remove(it.key)
-                true
-            }
-        }
-        exchangeDisplays[taskId] = destinationDisplayId
-        displayExchanges[taskId] = now + REAPPLY_WINDOW_MS
+        displayExchanges.mark(taskId, destinationDisplayId, SystemClock.uptimeMillis())
+        // A quick round trip must not inherit the previous slot's reapply throttle.
+        slotSurfaces.remove(taskId)
     }
 
     fun isDisplayExchanging(taskId: Int): Boolean =
-        (displayExchanges[taskId] ?: 0L) >= SystemClock.uptimeMillis()
+        displayExchanges.active(taskId, SystemClock.uptimeMillis())
 
     /** ColorOS may omit the parked task from its HOME/display transition. */
-    fun hasRecentSlotMove(): Boolean = exchangeDisplays.any { (taskId, destination) ->
-        destination != Display.DEFAULT_DISPLAY && isDisplayExchanging(taskId)
-    }
+    fun hasRecentSlotMove(): Boolean =
+        displayExchanges.hasMoveAwayFrom(Display.DEFAULT_DISPLAY, SystemClock.uptimeMillis())
 
     fun cancelDisplayExchange(taskId: Int) {
-        displayExchanges.remove(taskId)
-        exchangeDisplays.remove(taskId)
+        displayExchanges.cancel(taskId)
         cancelPreparedPromotion(taskId)
     }
 
@@ -696,10 +686,8 @@ object TaskSurfaceCompat {
         }
         slotSurfaces.forEach { (taskId, slot) ->
             val state = observedStates[taskId] ?: return@forEach
-            if (slotSurfaces[taskId] != slot || state.displayId != slot.displayId ||
-                state.vendorWindowed || state.windowingMode != WINDOWING_MODE_FULLSCREEN ||
-                observedLeash(taskId) !== slot.leash || !isValid(slot.leash) ||
-                isDisplayExchanging(taskId)
+            if (slotSurfaces[taskId] !== slot || !canFitDisplay(taskId, state, slot.displayId) ||
+                observedLeash(taskId) !== slot.leash || !isValid(slot.leash)
             ) return@forEach
             // A queued Shell finish may still contain the former main transform.
             // Preserve its visibility/layer writes, but commit local slot coordinates.
@@ -707,12 +695,13 @@ object TaskSurfaceCompat {
         }
     }
 
+    private fun canFitDisplay(taskId: Int, state: TaskInfoCompat.WindowState, displayId: Int): Boolean =
+        !state.vendorWindowed && state.windowingMode == WINDOWING_MODE_FULLSCREEN &&
+            displayExchanges.canFit(taskId, state.displayId, displayId, SystemClock.uptimeMillis())
+
     private fun ownedTaskLeash(taskId: Int): Any? {
         val state = observedStates[taskId] ?: return null
-        if (state.vendorWindowed || state.displayId != Display.DEFAULT_DISPLAY ||
-            state.windowingMode != WINDOWING_MODE_FULLSCREEN ||
-            (isDisplayExchanging(taskId) && exchangeDisplays[taskId] != Display.DEFAULT_DISPLAY)
-        ) return null
+        if (!canFitDisplay(taskId, state, Display.DEFAULT_DISPLAY)) return null
         return observedLeash(taskId)
     }
 
@@ -942,7 +931,6 @@ object TaskSurfaceCompat {
         else -> type
     }
 
-    private const val REAPPLY_WINDOW_MS = 2_000L
     private const val MAX_TASK_QUERY = 64
     private const val WINDOWING_MODE_FULLSCREEN = 1
     private const val MIN_REAPPLY_INTERVAL_MS = 120L

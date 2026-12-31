@@ -4,7 +4,7 @@ NeXtep uses the following third-party software and references.
 
 ## Qyin Liquid Glass
 
-The workspace includes Java rendering and motion code from [Qyin Liquid Glass](https://github.com/Qyin24/qyin-liquid-glass). The [MIT license and copyright notice](app/src/main/assets/qyin-liquid-glass-license.txt) are packaged with the app.
+The workspace includes Android rendering and motion code from [Qyin Liquid Glass 3.0.1](https://github.com/Qyin24/qyin-liquid-glass/releases/tag/v3.0.1). NeXtep extends `GlassLens` and `GlassShader` to share background samples and draw the workspace search field. The [MIT license and copyright notice](app/src/main/assets/qyin-liquid-glass-license.txt) are packaged with the app.
 
 ## Octicons
 
